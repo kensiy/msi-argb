@@ -1,0 +1,101 @@
+# MSI-ARGB
+
+Lightweight RGB and ARGB control for MSI motherboards on Windows x64. Includes a native Direct2D interface, a command-line tool and per-header lighting previews.
+
+用 Rust 编写的微星主板灯效控制器。Windows x64 桌面版采用 Direct2D 和 DirectWrite。原生 HID 模式可独立运行，无需安装 MSI Center、OpenRGB、驱动或后台服务。
+
+这是独立社区项目，未获微星官方认证。首次使用请先查看 [主板兼容性清单](MSI-ARGB-Models.csv)，核对完整型号及接口。清单中的大多数型号仅通过模拟测试。
+
+## 从源码开始
+
+在装好 Git、Rust 1.89 或更新版本和相应 Windows 链接工具后，在 PowerShell 中运行以下命令。
+
+```powershell
+git clone https://github.com/kensiy/msi-argb.git
+cd msi-argb
+.\build.ps1
+.\dist\msi-argb.exe status
+.\dist\msi-argb-gui.exe
+```
+
+`status` 只读取配置。界面会显示可控接口和各路设置，修改灯效后点击“应用”才会写入。总开关和“重新点亮”按钮会立即操作设备。
+
+## 主板范围
+
+本版收录 **183 个完整主板型号**。其中 181 个配置有可控 ARGB，另外 2 个只有普通 RGB。发行包中的 [MSI-ARGB-Models.csv](MSI-ARGB-Models.csv) 列出每个型号的报文长度、风扇预览数量、ARGB 数量、接口名及验证状态。命令行 `msi-argb.exe models` 也可查看。表内配置经过模拟报文测试，目前只有 **MAG B550M MORTAR MAX WIFI (MS-7C94)** 做过本机硬件验证。不同固件可能返回其他布局，无法保证任一系列的所有版本都能使用。
+
+| 原生控制器 | 型号数 | 控制范围 |
+| --- | ---: | --- |
+| 112 字节，0x52 | 2 | B360、H370 的指定型号 |
+| 162 字节，0x52 | 9 | 部分 Z390、B450、X399 |
+| 185 字节，0x52 | 124 | 部分 B550、X570、Z490、Z690、B650、Z790 等 |
+| 双 185 字节，0x52 | 3 | MEG Z690 GODLIKE、MEG X670E GODLIKE、MEG Z790 GODLIKE |
+| 290 字节，0x50 | 45 | 部分 Z890、B860、X870、X870E、B850、B840 |
+
+程序核对主板厂商、完整型号、USB 标识、HID 用途、报文 ID 与实际长度。通用 USB 标识 `0DB0:0076` 还要核对序列号前四位。双控制器型号需同时匹配指定的主、副 HID。没有原生配置的主板可以尝试下方的官方 SDK 方案。报文结构不符时停止操作。
+
+## 使用界面
+
+![三路接口和各自的灯效](preview.png)
+
+1. 打开 `msi-argb-gui.exe`。**每个可控灯光接口显示一个风扇**。一拖多集线器和串联风扇共用一个主板输出时仅显示一个。空接口也有控制器设置，程序无法判断实际接了几个风扇。
+2. 点击左侧风扇或右侧接口名，载入该接口设置。需要同时调色时选“全部”或“全部 ARGB”。仅在分组有意义时才显示相应按钮。若所选各路灯效不同，先选定要统一应用的效果。
+3. 选择灯效，通过色块、调色板或六位色值调整颜色。只有本次选中的接口会显示待应用预览。点击其他风扇、再次选择范围或按 F5 会重新载入对应的设备设置，放弃未应用的改动。
+4. 点击“应用到…”后查看回读结果。原生模式使用临时设置，不请求保存到控制器闪存。若显示回读不一致，请刷新后确认。软件不会自动重发修改命令。
+5. 总开关关闭时所有灯环保持熄灭。支持总开关查询的单控 185 和 290 字节配置需先通过 64 字节状态校验，才会执行开关命令。旧款、双控和 SDK 模式未开放总开关。可选“全部”并应用“关闭”来熄灭各路，此操作会改变灯效设置。
+6. 若开机或唤醒后显示已开启但仍然全黑，在总开关状态已确认时可点击“重新点亮”。该操作关闭全局 LED，等待 3 秒后重新开启并核对各路设置。它不会应用尚在编辑中的灯光。
+
+启动、手动刷新和应用后从控制器回读。窗口可见时，原生模式每约 5 秒只读一次分区设置，保留正在编辑的预览。总开关通过单独的请求查询，其他软件切换电源后可按 F5 更新。指向风扇可查看回读详情。多个灯控软件同时运行时，后写入的设置可能覆盖前一次修改。
+
+**预览的含义**　程序显示控制器回报的颜色、灯效、速度和亮度。呼吸、闪烁和彩虹波按照各路参数模拟，无法测量灯珠实际颜色或跟踪硬件动画的瞬时相位。固件自动配色或未知灯效没有可靠单色值时显示文字提示，灯环保持暗色。扇叶持续匀速旋转，与灯光是否关闭无关。最小化后停绘并在 1.5 秒后释放图形缓存。程序不读取或调节实际风扇转速。
+
+## 接口和控制限制
+
+- JRAINBOW 和 JARGB_V2 对应可寻址灯光接口。JARGB_V2 使用常规 Gen1 兼容灯效。不会切换 Gen2 模式、重配灯珠数量或发送逐灯数据。Gen2 专用设备可能无法响应常规报文。
+- JRGB 是普通 RGB 接口。单独选择 JRGB 时不能应用彩虹波。部分型号的两个 JRGB 共用同步开关，程序会尝试保留另一路的有效灯效。无法保留时会拒绝解除同步。
+- 单控 185 字节的“全部”使用主板同步组，可能影响已跟随同步组的其他灯光。其他原生协议按已配置的外接接口分别更新，保留隐藏区域的数据。双控制器会把副控原有配置随主控一并发送，两路传输无法保证原子性。
+- 290 字节协议支持常亮、呼吸、彩虹波、闪电和关闭。亮度按 20% 调节。其他控制器的灯效和档位取决于设备支持情况。
+- 原生模式只控制已确认的标准灯光接口。没有为 JAF、JCORSAIR、板载灯区、内存、显卡或其他外设生成虚拟风扇。
+
+## PowerShell 命令行
+
+以下示例仅查询或预演。可用的具体接口名以 `status` 为准。
+
+```powershell
+.\msi-argb.exe models
+.\msi-argb.exe status
+.\msi-argb.exe status --hex
+.\msi-argb.exe power
+.\msi-argb.exe set jrainbow1 breathing 33CCFF --speed 1 --dry-run
+.\msi-argb.exe set argb static FF8800 --brightness 5 --dry-run
+```
+
+去掉 `--dry-run` 会申请写入。目标为 `all`、`argb` 或单独接口名，如 `jrainbow2`、`jargb_v2_1`、`jrgb1`。支持的单色效果有 `static`、`breathing`、`flashing`、`double-flash`、`lightning`，需提供 RRGGBB。`rainbow-wave` 和 `off` 无需颜色。亮度 0 至 10，速度 0 至 2。290 字节协议将奇数亮度向上取到最近的偶数档。`power on`、`power off` 和 `power cycle` 会操作整个控制器的灯光电源。退出码 0 表示成功，1 表示设备错误，2 表示参数错误。
+
+## 可选的官方 SDK 兼容模式（实验性）
+
+仅在需要测试额外主板时使用。此路径需要 MSI Center 的 Mystic Light 组件和[微星官方 SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download)。发行包没有附带微星 DLL。运行 `.\install-sdk.ps1` 会从微星官网下载 1.0.0.08，验证 SHA-256 后把 x64 DLL 放在 EXE 旁，不覆盖已有的其他版本。
+
+表外主板会尝试加载已安装的 SDK。已知型号可用 `.\msi-argb.exe --sdk status` 或 `.\msi-argb-gui.exe --sdk` 单独测试。仅使用 SDK 明确返回的独立接口名，跳过索引 0 和无法确认的灯区。多路设置由 SDK 逐项执行，中途错误可能造成部分生效。此模式的模拟测试通过，本机实际调用在设备枚举时返回超时（-2），未验证其硬件写入能力。原生模式不受影响。
+
+## 实现与验证
+
+- 板型与接口来自微星主板规格及本机 Mystic Light 3.0.39.3 的控制器元数据，结合 [OpenRGB 的 MSI 控制器资料](https://github.com/CalcProgrammer1/OpenRGB/tree/master/Controllers/MSIMotherboardController) 核对。可查阅微星的 [B550M MORTAR MAX WIFI 规格](https://www.msi.com/Motherboard/MAG-B550M-MORTAR-MAX-WIFI/Specification)、[B650 TOMAHAWK WIFI 规格](https://www.msi.com/Motherboard/MAG-B650-TOMAHAWK-WIFI/Specification)、[X870 TOMAHAWK WIFI 规格](https://www.msi.com/Motherboard/MAG-X870-TOMAHAWK-WIFI/Specification) 和 [SDK 开发指南](https://storage-asset.msi.com/files/pdf/Mystic_Light_Software_Development_Kit.pdf)。
+- 本机 MS-7C94 使用 1462:7C94，0x52 共 185 字节。JRGB1、JRAINBOW1、JRAINBOW2、同步区分别从字节 1、31、42、74 开始。原生应用先读取最新配置，再发送当前帧和修改帧，保存位均为 0。总开关查询为 01 BA，切换为 01 BB，状态在第 6 字节（从 0 计数）。不会执行升级、重置或固件烧录。
+- 测试覆盖型号匹配、接口地址、未选接口保持不变、拒绝异常报文、发送顺序、回读校验、模拟 SDK、动态布局和独立动画。实机验证包括本机的 HID 读写、总开关恢复和新版三路界面回读。其他型号尚待硬件验证。
+
+## 源码与构建
+
+在 Windows x64 下使用 Rust 1.89 或更新版。`.\build.ps1` 会测试、生成两个程序并从实际二进制导出型号清单。亦可运行下列命令。
+
+```powershell
+cargo test --release --locked
+cargo build --release --locked --bins
+cargo build --release --locked --no-default-features --bin msi-argb
+```
+
+`profiles.rs`、`modern_models.rs`、`legacy.rs` 和 `dual.rs` 保存各板型映射。`channel.rs` 提供通用接口状态。`windows.rs`、`windows/power.rs`、`protocol.rs`、`modern.rs`、`sdk.rs` 及子模块负责通信。`panel.rs`、`layout.rs`、`view.rs`、`fan.rs`、`graphics.rs` 和 `window.rs` 负责控制面板与动画。
+
+## 许可证
+
+项目代码采用 [MIT 许可证](LICENSE)。微星官方 SDK 需单独获取，仓库不包含其二进制文件。MSI 和 Mystic Light 等名称归各自权利人所有。

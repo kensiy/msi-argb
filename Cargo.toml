@@ -1,0 +1,59 @@
+[package]
+name = "msi-argb"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Windows lighting control for MSI motherboard RGB and ARGB headers"
+license = "MIT"
+repository = "https://github.com/kensiy/msi-argb"
+default-run = "msi-argb"
+
+[features]
+default = ["gui"]
+gui = [
+    "dep:windows", "dep:windows-numerics",
+    "windows-sys/Win32_UI_WindowsAndMessaging",
+    "windows-sys/Win32_UI_HiDpi",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
+    "windows-sys/Win32_UI_Controls",
+    "windows-sys/Win32_Graphics_Gdi",
+    "windows-sys/Win32_Graphics_Dwm",
+    "windows-sys/Win32_System_DataExchange",
+    "windows-sys/Win32_System_Memory",
+]
+
+[[bin]]
+name = "msi-argb"
+path = "src/main.rs"
+
+[[bin]]
+name = "msi-argb-gui"
+path = "src/gui.rs"
+required-features = ["gui"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Com",
+    "Win32_System_Variant",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+] }
+windows-numerics = { version = "0.3", optional = true }
+windows = { version = "0.62", optional = true, features = [
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Direct2D",
+] }
+
+[profile.release]
+strip = true

@@ -1,0 +1,7 @@
+/target/
+/.tooling/
+/dist/
+/MysticLight_SDK_x64.dll
+*.log
+.env
+.env.*
