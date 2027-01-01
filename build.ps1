@@ -78,9 +78,8 @@ try {
         $checksums = foreach ($arch in $platforms.Keys) {
             $platform = $platforms[$arch]
             $dir = Join-Path $targetDir "$($platform.Target)\release"
-            # Use an explicit list so local DLLs and old builds never enter a release.
-            $entries = $docs + 'dist\MSI-ARGB-Models.csv'
-            if ($arch -eq 'x64') { $entries += 'install-sdk.ps1' }
+            # The portable ZIP contains only the license and the two executables.
+            $entries = @('LICENSE')
             foreach ($program in $programs) {
                 $file = Join-Path $dir $program
                 if ((Get-PeMachine $file) -ne $platform.Machine) { throw "Wrong $arch binary: $file" }

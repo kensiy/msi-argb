@@ -8,7 +8,7 @@ MSI-ARGB 是用 Rust 编写的微星主板灯效控制器，运行于 Windows。
 
 ## 快速开始
 
-从[最新发布页](https://github.com/kensiy/msi-argb/releases/latest)下载对应的 ZIP 并解压。双击 **`msi-argb-gui.exe`** 打开图形界面。命令行工具 `msi-argb.exe` 位于同一目录。
+从[最新发布页](https://github.com/kensiy/msi-argb/releases/latest)下载对应的 Windows ZIP 并解压。包内仅有图形界面 **`msi-argb-gui.exe`**、命令行工具 `msi-argb.exe` 和许可证 `LICENSE`。双击 `msi-argb-gui.exe` 即可启动。
 
 | Windows 系统类型 | 压缩包文件名后缀 | 灯控方式 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ cd msi-argb
 
 ## 主板范围
 
-本版收录 **183 个完整主板型号**。其中 181 个配置有可控 ARGB，另外 2 个只有普通 RGB。发行包中的 [MSI-ARGB-Models.csv](MSI-ARGB-Models.csv) 列出每个型号的报文长度、风扇预览数量、ARGB 数量、接口名及验证状态。命令行 `msi-argb.exe models` 也可查看。表内配置经过模拟报文测试，目前只有 **MAG B550M MORTAR MAX WIFI (MS-7C94)** 做过本机硬件验证。不同固件可能返回其他布局，无法保证任一系列的所有版本都能使用。
+本版收录 **183 个完整主板型号**。其中 181 个配置有可控 ARGB，另外 2 个只有普通 RGB。仓库中的 [MSI-ARGB-Models.csv](MSI-ARGB-Models.csv) 列出每个型号的报文长度、风扇预览数量、ARGB 数量、接口名及验证状态。命令行 `msi-argb.exe models` 也可查看。表内配置经过模拟报文测试，目前只有 **MAG B550M MORTAR MAX WIFI (MS-7C94)** 做过本机硬件验证。不同固件可能返回其他布局，无法保证任一系列的所有版本都能使用。
 
 | 原生控制器 | 型号数 | 控制范围 |
 | --- | ---: | --- |
@@ -97,7 +97,7 @@ cd msi-argb
 
 ## 可选的官方 SDK 兼容模式（实验性，仅限 x64 版）
 
-仅在需要测试额外主板时使用。此路径需要 MSI Center 的 Mystic Light 组件和[微星官方 SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download)。发行包没有附带微星 DLL。运行 `.\install-sdk.ps1` 会从微星官网下载 1.0.0.08，验证 SHA-256 后把 x64 DLL 放在 EXE 旁，不覆盖已有的其他版本。
+仅在需要测试额外主板时使用。此路径需要 MSI Center 的 Mystic Light 组件和[微星官方 SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download)。请单独下载 [`install-sdk.ps1`](https://github.com/kensiy/msi-argb/raw/refs/heads/main/install-sdk.ps1)，将脚本放在 x64 版 EXE 所在目录。在该目录运行 `.\install-sdk.ps1`，脚本会从微星官网下载 1.0.0.08，验证 SHA-256 后安装 DLL，不覆盖已有的其他版本。
 
 表外主板会尝试加载已安装的 SDK。已知型号可用 `.\msi-argb.exe --sdk status` 或 `.\msi-argb-gui.exe --sdk` 单独测试。仅使用 SDK 明确返回的独立接口名，跳过索引 0 和无法确认的灯区。多路设置由 SDK 逐项执行，中途错误可能造成部分生效。此模式的模拟测试通过，本机实际调用在设备枚举时返回超时（-2），未验证其硬件写入能力。原生模式不受影响。
 

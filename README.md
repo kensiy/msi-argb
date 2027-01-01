@@ -8,7 +8,7 @@ This is an independent community project, unaffiliated with MSI. Check your exac
 
 ## Quick start
 
-Download a ZIP from the [latest release](https://github.com/kensiy/msi-argb/releases/latest) and extract it. Run **`msi-argb-gui.exe`** for the desktop app or `msi-argb.exe` for the command line.
+Download a Windows ZIP from the [latest release](https://github.com/kensiy/msi-argb/releases/latest) and extract it. Each ZIP contains only **`msi-argb-gui.exe`** (desktop app), `msi-argb.exe` (command line) and `LICENSE`.
 
 | Windows system type | ZIP suffix | Lighting control |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ To override the language for one run, put `--lang en` or `--lang zh` before the 
 
 ## Optional MSI SDK mode (experimental, x64 build only)
 
-This mode is for testing additional boards. It requires the Mystic Light component of MSI Center and the [official MSI SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download). The MSI DLL is distributed separately. Run `.\install-sdk.ps1` to download SDK 1.0.0.08 from MSI, verify its SHA-256 digest and place the x64 DLL beside the executables. The script will not overwrite a different version.
+This mode is for testing additional boards. It requires the Mystic Light component of MSI Center and the [official MSI SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download). Download [`install-sdk.ps1`](https://github.com/kensiy/msi-argb/raw/refs/heads/main/install-sdk.ps1) separately and save it beside the x64 executables. Run `.\install-sdk.ps1` in that folder to download SDK 1.0.0.08 from MSI, verify its SHA-256 digest and install the DLL. The script will not overwrite a different version.
 
 Unlisted boards try the installed SDK. For a known board, run `.\msi-argb.exe --sdk status` or `.\msi-argb-gui.exe --sdk` to test this path. The app uses only individually named headers reported by the SDK, skipping index 0 and ambiguous zones. The SDK applies changes sequentially, so a failure can leave a group partly updated. Simulations passed, but physical enumeration timed out locally with code `-2`. Hardware writes via the SDK remain unverified. Native mode is independent of the SDK.
 
