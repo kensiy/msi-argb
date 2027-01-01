@@ -12,7 +12,7 @@ const HELP_ZH: &str = "MSI-ARGB  ·  微星主板灯效
   msi-argb models   列出已配置的原生控制器及完整主板型号
 
   msi-argb status [--hex]
-  msi-argb --sdk status  使用可选的官方 SDK
+  msi-argb --sdk status  使用可选的官方 SDK（仅限 x64 版）
   msi-argb power [on|off|cycle]
   msi-argb set <接口> <灯效> [RRGGBB] [--brightness 0..10] [--speed 0..2] [--dry-run]
 
@@ -36,7 +36,7 @@ const HELP_EN: &str = "MSI-ARGB  ·  MSI motherboard lighting
 
   --lang en|zh    Use English or Chinese for this run. Defaults to the app
                   preference or the Windows display language.
-  --sdk           Use the optional MSI Mystic Light SDK.
+  --sdk           Use the optional MSI Mystic Light SDK (x64 build only).
 
   msi-argb models
   msi-argb status [--hex]

@@ -2,13 +2,21 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-MSI-ARGB controls RGB and ARGB lighting on MSI motherboards running Windows x64. Preview and change individual headers in a native Direct2D and DirectWrite interface, or use the command line. The app is written in Rust. Native HID mode works without MSI Center, OpenRGB, extra drivers or a background service.
+MSI-ARGB controls RGB and ARGB lighting on MSI motherboards running Windows. Preview and change individual headers in a native Direct2D and DirectWrite interface, or use the command line. The app is written in Rust. Native HID mode works without MSI Center, OpenRGB, extra drivers or a background service.
 
 This is an independent community project, unaffiliated with MSI. Check your exact board name and headers in the [compatibility list](MSI-ARGB-Models.csv) before use. Most profiles have only been tested with simulated reports.
 
 ## Quick start
 
-If you have the Windows x64 package, extract it and run `msi-argb-gui.exe`. The command-line tool, `msi-argb.exe`, is in the same folder.
+Download a ZIP from the [latest release](https://github.com/kensiy/msi-argb/releases/latest) and extract it. Run **`msi-argb-gui.exe`** for the desktop app or `msi-argb.exe` for the command line.
+
+| Windows system type | ZIP suffix | Lighting control |
+| --- | --- | --- |
+| **64-bit Intel or AMD** (most PCs) | `Windows-x64.zip` | Native HID and optional MSI SDK |
+| 32-bit Intel or AMD | `Windows-x86.zip` | Native HID |
+| 64-bit ARM | `Windows-arm64.zip` | Native HID, experimental |
+
+Check **Settings → System → About → System type** if unsure. The ARM64 build is cross-compiled and has not been tested on an ARM device. All builds require a compatible board and controller. To verify the download, compare `Get-FileHash .\<file>.zip -Algorithm SHA256` with `SHA256SUMS.txt` on the release page.
 
 ### Build from source
 
@@ -103,7 +111,7 @@ Removing `--dry-run` requests a write. Target `all`, `argb` or a header such as 
 
 **The language changes back after a restart.** Check write access to `%LOCALAPPDATA%\MSI-ARGB`. If saving fails, your selection still works for this session. To follow Windows again, close the app and remove `language.txt` from that folder.
 
-## Optional MSI SDK mode (experimental)
+## Optional MSI SDK mode (experimental, x64 build only)
 
 This mode is for testing additional boards. It requires the Mystic Light component of MSI Center and the [official MSI SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download). The MSI DLL is distributed separately. Run `.\install-sdk.ps1` to download SDK 1.0.0.08 from MSI, verify its SHA-256 digest and place the x64 DLL beside the executables. The script will not overwrite a different version.
 
@@ -117,13 +125,22 @@ Unlisted boards try the installed SDK. For a known board, run `.\msi-argb.exe --
 
 ## Source and builds
 
-On Windows x64 with Rust 1.89 or newer, `.\build.ps1` runs the tests, builds both programs and exports the model list from the CLI. You can also build directly with Cargo.
+On Windows with Rust 1.89 or newer, `.\build.ps1` runs the tests, builds both programs and exports the model list from the CLI. You can also build directly with Cargo.
 
 ```powershell
 cargo test --release --locked
 cargo build --release --locked --bins
 cargo build --release --locked --no-default-features --bin msi-argb
 ```
+
+To build all three release packages on x64 Windows, add the `bin` directory of [LLVM-MinGW (UCRT)](https://github.com/mstorsjo/llvm-mingw/releases) to `PATH`. With a current stable Rust toolchain, run the following in PowerShell.
+
+```powershell
+rustup target add x86_64-pc-windows-gnullvm i686-pc-windows-gnullvm aarch64-pc-windows-gnullvm
+.\build.ps1 -ReleasePackages
+```
+
+The script runs the x64 and x86 tests, compiles the ARM64 tests, checks both executables in each package for the correct architecture and writes three ZIPs and `SHA256SUMS.txt` to `dist\v<version>\`.
 
 `profiles.rs`, `modern_models.rs`, `legacy.rs` and `dual.rs` hold the board mappings. `channel.rs` describes header state. `windows.rs`, `windows/power.rs`, `protocol.rs`, `modern.rs`, `sdk.rs` and their submodules handle communication. `language.rs` manages preferences, launch options and bilingual errors. `panel.rs`, `layout.rs`, `view.rs`, `fan.rs`, `graphics.rs` and `window.rs` implement the UI and animations.
 

@@ -182,6 +182,12 @@ fn check(rc: i32, (zh, en): (&str, &str)) -> Result<(), Error> {
 
 impl Api {
     pub(super) fn open() -> Result<Self, Error> {
+        if !cfg!(target_arch = "x86_64") {
+            return Err(Error::new(
+                "微星 SDK 仅适用于 x64 版 MSI-ARGB。此版本仅支持原生 HID 控制。",
+                "The MSI SDK requires the x64 build of MSI-ARGB. This build supports native HID only.",
+            ));
+        }
         let path = env::current_exe()
             .map_err(|e| Error::windows("查找程序目录", "Finding the application folder", e))?
             .with_file_name("MysticLight_SDK_x64.dll");
@@ -385,6 +391,18 @@ mod tests {
         Ole::{SafeArrayCreateVector, SafeArrayPutElement},
         Variant::VT_UI4,
     };
+
+    #[cfg(not(target_arch = "x86_64"))]
+    #[test]
+    fn other_architectures_never_load_the_x64_sdk() {
+        let Err(error) = Api::open() else {
+            panic!("unexpected x64 SDK on a non-x64 target");
+        };
+        for language in [crate::Language::English, crate::Language::Chinese] {
+            let message = error.text(language);
+            assert!(message.contains("x64") && message.contains("HID"));
+        }
+    }
 
     #[test]
     fn automation_arrays_are_copied_with_their_actual_lower_bound() {

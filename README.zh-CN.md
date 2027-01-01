@@ -2,13 +2,21 @@
 
 [English](README.md) · **简体中文**
 
-MSI-ARGB 是用 Rust 编写的 Windows x64 微星主板灯效控制器。你可以在 Direct2D 和 DirectWrite 桌面界面中分别预览、调节各路 RGB 和 ARGB 灯光，也可以使用命令行。原生 HID 模式无需安装 MSI Center、OpenRGB、额外驱动或后台服务。
+MSI-ARGB 是用 Rust 编写的微星主板灯效控制器，运行于 Windows。你可以在 Direct2D 和 DirectWrite 桌面界面中分别预览、调节各路 RGB 和 ARGB 灯光，也可以使用命令行。原生 HID 模式无需安装 MSI Center、OpenRGB、额外驱动或后台服务。
 
 这是独立社区项目，未获微星官方认证。首次使用请先查看 [主板兼容性清单](MSI-ARGB-Models.csv)，核对完整型号及接口。清单中的大多数型号仅通过模拟测试。
 
 ## 快速开始
 
-如果已有 Windows x64 程序包，解压后运行 `msi-argb-gui.exe`。命令行工具 `msi-argb.exe` 位于同一目录。
+从[最新发布页](https://github.com/kensiy/msi-argb/releases/latest)下载对应的 ZIP 并解压。双击 **`msi-argb-gui.exe`** 打开图形界面。命令行工具 `msi-argb.exe` 位于同一目录。
+
+| Windows 系统类型 | 压缩包文件名后缀 | 灯控方式 |
+| --- | --- | --- |
+| **64 位 Intel 或 AMD**（大多数电脑） | `Windows-x64.zip` | 原生 HID、可选微星 SDK |
+| 32 位 Intel 或 AMD | `Windows-x86.zip` | 原生 HID |
+| 64 位 ARM | `Windows-arm64.zip` | 原生 HID，实验性 |
+
+可在“设置 → 系统 → 关于 → 系统类型”中查看架构。ARM64 版通过交叉编译生成，尚未在 ARM 设备上实测。各版本都需要兼容的主板和灯控芯片。下载后可用 `Get-FileHash .\<文件名>.zip -Algorithm SHA256` 与发布页的 `SHA256SUMS.txt` 核对。
 
 ### 从源码构建
 
@@ -99,7 +107,7 @@ cd msi-argb
 
 **为什么重启后又回到原来的语言？** 检查用户是否可以写入 `%LOCALAPPDATA%\MSI-ARGB`。保存失败时，本次切换仍然有效。要恢复跟随系统语言，关闭程序后移除该目录中的 `language.txt`。
 
-## 可选的官方 SDK 兼容模式（实验性）
+## 可选的官方 SDK 兼容模式（实验性，仅限 x64 版）
 
 仅在需要测试额外主板时使用。此路径需要 MSI Center 的 Mystic Light 组件和[微星官方 SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download)。发行包没有附带微星 DLL。运行 `.\install-sdk.ps1` 会从微星官网下载 1.0.0.08，验证 SHA-256 后把 x64 DLL 放在 EXE 旁，不覆盖已有的其他版本。
 
@@ -113,13 +121,22 @@ cd msi-argb
 
 ## 源码与构建
 
-在 Windows x64 下使用 Rust 1.89 或更新版。`.\build.ps1` 会测试、生成两个程序并从实际二进制导出型号清单。亦可运行下列命令。
+在 Windows 下使用 Rust 1.89 或更新版。`.\build.ps1` 会测试、生成两个程序并从实际二进制导出型号清单。亦可运行下列命令。
 
 ```powershell
 cargo test --release --locked
 cargo build --release --locked --bins
 cargo build --release --locked --no-default-features --bin msi-argb
 ```
+
+要在 x64 Windows 上为三种架构打包，请将 [LLVM-MinGW（UCRT）](https://github.com/mstorsjo/llvm-mingw/releases) 的 `bin` 目录加入 `PATH`，使用当前稳定版 Rust，在 PowerShell 中运行以下命令。
+
+```powershell
+rustup target add x86_64-pc-windows-gnullvm i686-pc-windows-gnullvm aarch64-pc-windows-gnullvm
+.\build.ps1 -ReleasePackages
+```
+
+脚本运行 x64 和 x86 测试，编译 ARM64 测试并核对每个包内两个程序的架构，在 `dist\v<版本号>\` 下生成三个 ZIP 和 `SHA256SUMS.txt`。
 
 `profiles.rs`、`modern_models.rs`、`legacy.rs` 和 `dual.rs` 保存各板型映射。`channel.rs` 提供通用接口状态。`windows.rs`、`windows/power.rs`、`protocol.rs`、`modern.rs`、`sdk.rs` 及子模块负责通信。`language.rs` 管理语言偏好、启动选项和双语错误。`panel.rs`、`layout.rs`、`view.rs`、`fan.rs`、`graphics.rs` 和 `window.rs` 负责控制面板与动画。
 
