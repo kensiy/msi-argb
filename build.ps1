@@ -19,7 +19,7 @@ try {
     New-Item -ItemType Directory -Path dist -Force | Out-Null
     $files = @(
         'target\release\msi-argb.exe', 'target\release\msi-argb-gui.exe',
-        'README.md', 'README.en.md', 'preview.png', 'preview.en.png',
+        'README.md', 'README.zh-CN.md', 'preview.png', 'preview.en.png',
         'install-sdk.ps1', 'LICENSE'
     )
     Copy-Item -LiteralPath $files -Destination 'dist' -Force

@@ -1,18 +1,18 @@
 # MSI-ARGB
 
-**简体中文** · [English](README.en.md)
+**English** · [简体中文](README.zh-CN.md)
 
-MSI-ARGB 是用 Rust 编写的 Windows x64 微星主板灯效控制器。你可以在 Direct2D 和 DirectWrite 桌面界面中分别预览、调节各路 RGB 和 ARGB 灯光，也可以使用命令行。原生 HID 模式无需安装 MSI Center、OpenRGB、额外驱动或后台服务。
+MSI-ARGB controls RGB and ARGB lighting on MSI motherboards running Windows x64. Preview and change individual headers in a native Direct2D and DirectWrite interface, or use the command line. The app is written in Rust. Native HID mode works without MSI Center, OpenRGB, extra drivers or a background service.
 
-这是独立社区项目，未获微星官方认证。首次使用请先查看 [主板兼容性清单](MSI-ARGB-Models.csv)，核对完整型号及接口。清单中的大多数型号仅通过模拟测试。
+This is an independent community project, unaffiliated with MSI. Check your exact board name and headers in the [compatibility list](MSI-ARGB-Models.csv) before use. Most profiles have only been tested with simulated reports.
 
-## 快速开始
+## Quick start
 
-如果已有 Windows x64 程序包，解压后运行 `msi-argb-gui.exe`。命令行工具 `msi-argb.exe` 位于同一目录。
+If you have the Windows x64 package, extract it and run `msi-argb-gui.exe`. The command-line tool, `msi-argb.exe`, is in the same folder.
 
-### 从源码构建
+### Build from source
 
-在装好 Git、Rust 1.89 或更新版本和相应 Windows 链接工具后，在 PowerShell 中运行以下命令。
+Install Git, Rust 1.89 or newer and a Windows linker for your Rust toolchain. Then run these commands in PowerShell.
 
 ```powershell
 git clone https://github.com/kensiy/msi-argb.git
@@ -22,15 +22,15 @@ cd msi-argb
 .\dist\msi-argb-gui.exe
 ```
 
-`status` 只读取配置。界面会显示可控接口和各路设置，修改灯效后点击“应用”才会写入。总开关和“重新点亮”按钮会立即操作设备。
+`status` only reads settings. In the GUI, edit a header and click **Apply to** to write the effect. The LED power and **Power cycle** buttons act immediately.
 
-## 切换语言
+## Change language
 
-首次启动时，中文 Windows 显示中文，其他系统语言显示英文。点击窗口右上角的 **English** 或 **中文** 即可切换，也可以用 Tab 选中该按钮后按 Enter 或空格键。切换会保留所选接口、预览和未应用的编辑，不会向设备写入设置。
+On first launch, the app uses Simplified Chinese if the Windows display language is Chinese. Otherwise it uses English. Click **English** or **中文** in the upper-right corner to switch. You can also focus the button with Tab and press Enter or Space. Your selection, preview and unsaved edits stay in place. Switching languages does not write to the controller.
 
-桌面版和命令行共用 `%LOCALAPPDATA%\MSI-ARGB\language.txt` 中的语言偏好。要临时指定语言，在命令前加 `--lang en` 或 `--lang zh`。这个参数不会修改已保存的偏好，和 `--sdk` 可按任意顺序放在命令前。
+The GUI and CLI share the preference in `%LOCALAPPDATA%\MSI-ARGB\language.txt`. To override it for one run, place `--lang en` or `--lang zh` before the command. This leaves the saved preference unchanged. You can combine `--lang` and `--sdk` in either order before the command.
 
-以下示例均在 EXE 所在目录中运行。从源码构建后，请先执行 `cd .\dist`。
+Run the following examples in the folder containing the executables. If you built from source, run `cd .\dist` first.
 
 ```powershell
 .\msi-argb-gui.exe --lang en
@@ -38,47 +38,49 @@ cd msi-argb
 .\msi-argb.exe --lang en --help
 ```
 
-接口名、十六进制色值、命令参数及 `models` 输出在两种语言下相同。
+Header names, hex colors, command arguments and the output of `models` stay the same in both languages.
 
-## 主板范围
+## Motherboard coverage
 
-本版收录 **183 个完整主板型号**。其中 181 个配置有可控 ARGB，另外 2 个只有普通 RGB。发行包中的 [MSI-ARGB-Models.csv](MSI-ARGB-Models.csv) 列出每个型号的报文长度、风扇预览数量、ARGB 数量、接口名及验证状态。命令行 `msi-argb.exe models` 也可查看。表内配置经过模拟报文测试，目前只有 **MAG B550M MORTAR MAX WIFI (MS-7C94)** 做过本机硬件验证。不同固件可能返回其他布局，无法保证任一系列的所有版本都能使用。
+The native profiles cover **183 exact motherboard models**. Of these, 181 have controllable ARGB headers and two have RGB only. The [model list](MSI-ARGB-Models.csv) shows report size, fan preview count, ARGB count, header names and verification status. Run `msi-argb.exe models` for the list of native profiles.
 
-| 原生控制器 | 型号数 | 控制范围 |
+All profiles have simulation coverage. Only **MAG B550M MORTAR MAX WIFI (MS-7C94)** has been tested on physical hardware. Firmware revisions may use different layouts, even within the same series.
+
+| Native controller | Models | Coverage |
 | --- | ---: | --- |
-| 112 字节，0x52 | 2 | B360、H370 的指定型号 |
-| 162 字节，0x52 | 9 | 部分 Z390、B450、X399 |
-| 185 字节，0x52 | 124 | 部分 B550、X570、Z490、Z690、B650、Z790 等 |
-| 双 185 字节，0x52 | 3 | MEG Z690 GODLIKE、MEG X670E GODLIKE、MEG Z790 GODLIKE |
-| 290 字节，0x50 | 45 | 部分 Z890、B860、X870、X870E、B850、B840 |
+| 112 bytes, 0x52 | 2 | Selected B360 and H370 boards |
+| 162 bytes, 0x52 | 9 | Selected Z390, B450 and X399 boards |
+| 185 bytes, 0x52 | 124 | Selected B550, X570, Z490, Z690, B650, Z790 and other boards |
+| Dual 185 bytes, 0x52 | 3 | MEG Z690 GODLIKE, MEG X670E GODLIKE, MEG Z790 GODLIKE |
+| 290 bytes, 0x50 | 45 | Selected Z890, B860, X870, X870E, B850 and B840 boards |
 
-程序核对主板厂商、完整型号、USB 标识、HID 用途、报文 ID 与实际长度。通用 USB 标识 `0DB0:0076` 还要核对序列号前四位。双控制器型号需同时匹配指定的主、副 HID。没有原生配置的主板可以尝试下方的官方 SDK 方案。报文结构不符时停止操作。
+The app checks the manufacturer, exact board model, USB IDs, HID usage, report ID and actual length. The generic USB ID `0DB0:0076` also requires a matching four-character serial prefix. Dual-controller boards must match both HID devices. The app stops if the report layout is incompatible. Boards without a native profile can try the optional SDK mode below.
 
-## 使用界面
+## Using the GUI
 
-![中文界面中的三路独立灯效和右上角的 English 按钮](preview.png)
+![English view with three independent header effects and the language button at the top right](preview.en.png)
 
-1. 打开 `msi-argb-gui.exe`。**每个可控灯光接口显示一个风扇**。一拖多集线器和串联风扇共用一个主板输出时仅显示一个。空接口也有控制器设置，程序无法判断实际接了几个风扇。
-2. 点击左侧风扇或右侧接口名，载入该接口设置。需要同时调色时选“全部”或“全部 ARGB”。仅在分组有意义时才显示相应按钮。若所选各路灯效不同，先选定要统一应用的效果。
-3. 选择灯效，通过色块、调色板或六位色值调整颜色。只有本次选中的接口会显示待应用预览。点击其他风扇、再次选择范围或按 F5 会重新载入对应的设备设置，放弃未应用的改动。
-4. 点击“应用到…”后查看回读结果。原生模式使用临时设置，不请求保存到控制器闪存。若显示回读不一致，请刷新后确认。软件不会自动重发修改命令。
-5. 总开关关闭时所有灯环保持熄灭。支持总开关查询的单控 185 和 290 字节配置需先通过 64 字节状态校验，才会执行开关命令。旧款、双控和 SDK 模式未开放总开关。可选“全部”并应用“关闭”来熄灭各路，此操作会改变灯效设置。
+1. Open `msi-argb-gui.exe`. **Each controllable lighting header has one fan preview.** Multiple fans on a hub or daisy chain share one output. Even an unused header has settings. The app cannot count physical fans.
+2. Select a fan on the left or a header name on the right. Use **All** or **All ARGB** to edit a group. These options appear only when the grouping is useful. If the settings differ, choose an effect before applying it to the group.
+3. Select an effect, then use a swatch, the color picker or a six-digit hex value. Only the selected headers preview your changes. Selecting another fan, reselecting a target or pressing F5 reloads device settings and discards pending edits.
+4. Click **Apply to** and check the result. Native mode uses temporary settings and does not request a write to controller flash. If the returned values differ, refresh and check them. The app does not automatically repeat a write.
+5. Turning **LED power** off darkens all rings. Supported single-controller 185-byte and 290-byte boards must pass a 64-byte status check before a change. Legacy, dual-controller and SDK modes lack master power control. To turn off all headers there, select **All** and apply **Off**. This changes their effects.
 
-启动、手动刷新和应用后从控制器回读。窗口可见时，原生模式每约 5 秒只读一次分区设置，保留正在编辑的预览。总开关通过单独的请求查询，其他软件切换电源后可按 F5 更新。指向风扇可查看回读详情。多个灯控软件同时运行时，后写入的设置可能覆盖前一次修改。
+The app reads the controller on startup, refresh and after applying changes. While visible, native mode checks header settings about every five seconds and preserves any preview you are editing. Power uses a separate request. Press F5 if another app changed it. Hover over a fan to see the reported values. Other lighting apps can overwrite your changes.
 
-**预览的含义**　程序显示控制器回报的颜色、灯效、速度和亮度。呼吸、闪烁和彩虹波按照各路参数模拟，无法测量灯珠实际颜色或跟踪硬件动画的瞬时相位。固件自动配色或未知灯效没有可靠单色值时显示文字提示，灯环保持暗色。扇叶持续匀速旋转，与灯光是否关闭无关。最小化后停绘并在 1.5 秒后释放图形缓存。程序不读取或调节实际风扇转速。
+**What the preview shows.** Each ring uses its header’s reported effect, color, speed and brightness. Breathing, flashing and rainbow effects are simulated. The app cannot measure LED output or match the hardware animation phase. Automatic colors and unknown effects may have no reliable color value, so the ring stays dark with a text label. The blades keep spinning at a constant speed even when the LEDs are off. Minimizing pauses drawing and releases the graphics cache after 1.5 seconds. The app does not read or adjust physical fan speed.
 
-## 接口和控制限制
+## Header and controller limits
 
-- JRAINBOW 和 JARGB_V2 对应可寻址灯光接口。JARGB_V2 使用常规 Gen1 兼容灯效。不会切换 Gen2 模式、重配灯珠数量或发送逐灯数据。Gen2 专用设备可能无法响应常规报文。
-- JRGB 是普通 RGB 接口。单独选择 JRGB 时不能应用彩虹波。部分型号的两个 JRGB 共用同步开关，程序会尝试保留另一路的有效灯效。无法保留时会拒绝解除同步。
-- 单控 185 字节的“全部”使用主板同步组，可能影响已跟随同步组的其他灯光。其他原生协议按已配置的外接接口分别更新，保留隐藏区域的数据。双控制器会把副控原有配置随主控一并发送，两路传输无法保证原子性。
-- 290 字节协议支持常亮、呼吸、彩虹波、闪电和关闭。亮度按 20% 调节。其他控制器的灯效和档位取决于设备支持情况。
-- 原生模式只控制已确认的标准灯光接口。没有为 JAF、JCORSAIR、板载灯区、内存、显卡或其他外设生成虚拟风扇。
+- JRAINBOW and JARGB_V2 are addressable headers. JARGB_V2 uses Gen1-compatible effects. The app does not switch Gen2 modes, change LED counts or send per-LED data. Gen2-only devices may ignore these reports.
+- JRGB is a conventional RGB header. Rainbow Wave is unavailable on a single JRGB output. Where two JRGB headers share a sync bit, the app preserves the other output’s effective settings or refuses to unlink them if it cannot.
+- On single-controller 185-byte boards, **All** uses the motherboard sync group. This may also change other lights linked to that group. Other native protocols update the configured external headers and retain hidden areas. Dual controllers resend the unchanged secondary settings along with the primary report. The two transfers are not atomic.
+- The 290-byte protocol supports Static, Breathing, Rainbow Wave, Lightning and Off. Brightness changes in 20% steps. Other controllers vary in their effects and adjustment ranges.
+- Native mode only controls identified standard lighting headers. It does not create previews for JAF, JCORSAIR, onboard zones, memory, graphics cards or other peripherals.
 
-## PowerShell 命令行
+## PowerShell CLI
 
-以下示例仅查询或预演。可用的具体接口名以 `status` 为准。
+These examples only read settings or preview a change. Use `status` to find the available header names.
 
 ```powershell
 .\msi-argb.exe models
@@ -89,31 +91,33 @@ cd msi-argb
 .\msi-argb.exe set argb static FF8800 --brightness 5 --dry-run
 ```
 
-去掉 `--dry-run` 会申请写入。目标为 `all`、`argb` 或单独接口名，如 `jrainbow2`、`jargb_v2_1`、`jrgb1`。支持的单色效果有 `static`、`breathing`、`flashing`、`double-flash`、`lightning`，需提供 RRGGBB。`rainbow-wave` 和 `off` 无需颜色。亮度 0 至 10，速度 0 至 2。290 字节协议将奇数亮度向上取到最近的偶数档。`power on`、`power off` 和 `power cycle` 会操作整个控制器的灯光电源。退出码 0 表示成功，1 表示设备错误，2 表示参数错误。
+Removing `--dry-run` requests a write. Target `all`, `argb` or a header such as `jrainbow2`, `jargb_v2_1` or `jrgb1`. The effects `static`, `breathing`, `flashing`, `double-flash` and `lightning` require an RRGGBB color. The effects `rainbow-wave` and `off` take no color. Brightness ranges from 0 to 10 and speed from 0 to 2. The 290-byte protocol rounds odd brightness levels up to the next even level.
 
-## 常见问题
+`power on`, `power off` and `power cycle` affect the entire controller. Exit codes are 0 for success, 1 for a device error and 2 for an argument error.
 
-**开机或唤醒后显示已开启，为什么灯仍然全黑？** 按 F5 刷新。若已确认总开关状态，可点击“重新点亮”。程序会关闭所有 LED，等待 3 秒后重新开启并核对各路设置。期间请勿中断。此操作不会应用正在编辑的灯效。
+## Troubleshooting
 
-**为什么没有显示接口？** 先运行 `msi-argb.exe status`，将完整型号与兼容性清单核对。主板型号、HID 设备或报文无法确认时，程序会停止操作。未收录的型号可尝试下方的 SDK 模式。
+**LED power is on, but the lights stay dark after startup or resume.** Press F5 to refresh. If the power state is confirmed, click **Power cycle**. The app turns the LEDs off for three seconds, turns them back on and verifies the header settings. Let it finish. It leaves pending edits unapplied.
 
-**为什么重启后又回到原来的语言？** 检查用户是否可以写入 `%LOCALAPPDATA%\MSI-ARGB`。保存失败时，本次切换仍然有效。要恢复跟随系统语言，关闭程序后移除该目录中的 `language.txt`。
+**No headers appear.** Run `msi-argb.exe status` and compare the full model name with the compatibility list. The app stops if it cannot verify the board, HID device or report. For unlisted boards, try SDK mode below.
 
-## 可选的官方 SDK 兼容模式（实验性）
+**The language changes back after a restart.** Check write access to `%LOCALAPPDATA%\MSI-ARGB`. If saving fails, your selection still works for this session. To follow Windows again, close the app and remove `language.txt` from that folder.
 
-仅在需要测试额外主板时使用。此路径需要 MSI Center 的 Mystic Light 组件和[微星官方 SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download)。发行包没有附带微星 DLL。运行 `.\install-sdk.ps1` 会从微星官网下载 1.0.0.08，验证 SHA-256 后把 x64 DLL 放在 EXE 旁，不覆盖已有的其他版本。
+## Optional MSI SDK mode (experimental)
 
-表外主板会尝试加载已安装的 SDK。已知型号可用 `.\msi-argb.exe --sdk status` 或 `.\msi-argb-gui.exe --sdk` 单独测试。仅使用 SDK 明确返回的独立接口名，跳过索引 0 和无法确认的灯区。多路设置由 SDK 逐项执行，中途错误可能造成部分生效。此模式的模拟测试通过，本机实际调用在设备枚举时返回超时（-2），未验证其硬件写入能力。原生模式不受影响。
+This mode is for testing additional boards. It requires the Mystic Light component of MSI Center and the [official MSI SDK](https://www.msi.com/Landing/mystic-light-rgb-gaming-pc/download). The MSI DLL is distributed separately. Run `.\install-sdk.ps1` to download SDK 1.0.0.08 from MSI, verify its SHA-256 digest and place the x64 DLL beside the executables. The script will not overwrite a different version.
 
-## 实现与验证
+Unlisted boards try the installed SDK. For a known board, run `.\msi-argb.exe --sdk status` or `.\msi-argb-gui.exe --sdk` to test this path. The app uses only individually named headers reported by the SDK, skipping index 0 and ambiguous zones. The SDK applies changes sequentially, so a failure can leave a group partly updated. Simulations passed, but physical enumeration timed out locally with code `-2`. Hardware writes via the SDK remain unverified. Native mode is independent of the SDK.
 
-- 板型与接口来自微星主板规格及本机 Mystic Light 3.0.39.3 的控制器元数据，结合 [OpenRGB 的 MSI 控制器资料](https://github.com/CalcProgrammer1/OpenRGB/tree/master/Controllers/MSIMotherboardController) 核对。可查阅微星的 [B550M MORTAR MAX WIFI 规格](https://www.msi.com/Motherboard/MAG-B550M-MORTAR-MAX-WIFI/Specification)、[B650 TOMAHAWK WIFI 规格](https://www.msi.com/Motherboard/MAG-B650-TOMAHAWK-WIFI/Specification)、[X870 TOMAHAWK WIFI 规格](https://www.msi.com/Motherboard/MAG-X870-TOMAHAWK-WIFI/Specification) 和 [SDK 开发指南](https://storage-asset.msi.com/files/pdf/Mystic_Light_Software_Development_Kit.pdf)。
-- 本机 MS-7C94 使用 1462:7C94，0x52 共 185 字节。JRGB1、JRAINBOW1、JRAINBOW2、同步区分别从字节 1、31、42、74 开始。原生应用先读取最新配置，再发送当前帧和修改帧，保存位均为 0。总开关查询为 01 BA，切换为 01 BB，状态在第 6 字节（从 0 计数）。不会执行升级、重置或固件烧录。
-- 测试覆盖型号匹配、接口地址、未选接口保持不变、拒绝异常报文、发送顺序、回读校验、模拟 SDK、动态布局、语言切换和独立动画。实机验证包括本机的 HID 读写、总开关恢复和新版三路界面回读。其他型号尚待硬件验证。
+## Implementation and verification
 
-## 源码与构建
+- Board and header data comes from MSI specifications and local Mystic Light 3.0.39.3 controller metadata, cross-checked against the [OpenRGB MSI controller implementation](https://github.com/CalcProgrammer1/OpenRGB/tree/master/Controllers/MSIMotherboardController). References include MSI’s [B550M MORTAR MAX WIFI](https://www.msi.com/Motherboard/MAG-B550M-MORTAR-MAX-WIFI/Specification), [B650 TOMAHAWK WIFI](https://www.msi.com/Motherboard/MAG-B650-TOMAHAWK-WIFI/Specification) and [X870 TOMAHAWK WIFI](https://www.msi.com/Motherboard/MAG-X870-TOMAHAWK-WIFI/Specification) specifications and the [SDK developer guide](https://storage-asset.msi.com/files/pdf/Mystic_Light_Software_Development_Kit.pdf).
+- The tested MS-7C94 uses USB `1462:7C94` and a 185-byte `0x52` report. JRGB1, JRAINBOW1, JRAINBOW2 and the sync group start at offsets 1, 31, 42 and 74. Native writes read the latest settings and send the current and modified reports with both save flags cleared. Master power uses `01 BA` to query, `01 BB` to switch and byte 6 (zero-based) for the state. The app performs no firmware updates, resets or flashing.
+- Tests cover model matching, header addresses, untouched outputs, malformed reports, send order, readback, the mock SDK, dynamic layouts, language switching and independent animations. Physical checks on the local board covered HID reads and writes, power recovery and three-header readback. Other models still need hardware testing.
 
-在 Windows x64 下使用 Rust 1.89 或更新版。`.\build.ps1` 会测试、生成两个程序并从实际二进制导出型号清单。亦可运行下列命令。
+## Source and builds
+
+On Windows x64 with Rust 1.89 or newer, `.\build.ps1` runs the tests, builds both programs and exports the model list from the CLI. You can also build directly with Cargo.
 
 ```powershell
 cargo test --release --locked
@@ -121,10 +125,10 @@ cargo build --release --locked --bins
 cargo build --release --locked --no-default-features --bin msi-argb
 ```
 
-`profiles.rs`、`modern_models.rs`、`legacy.rs` 和 `dual.rs` 保存各板型映射。`channel.rs` 提供通用接口状态。`windows.rs`、`windows/power.rs`、`protocol.rs`、`modern.rs`、`sdk.rs` 及子模块负责通信。`language.rs` 管理语言偏好、启动选项和双语错误。`panel.rs`、`layout.rs`、`view.rs`、`fan.rs`、`graphics.rs` 和 `window.rs` 负责控制面板与动画。
+`profiles.rs`, `modern_models.rs`, `legacy.rs` and `dual.rs` hold the board mappings. `channel.rs` describes header state. `windows.rs`, `windows/power.rs`, `protocol.rs`, `modern.rs`, `sdk.rs` and their submodules handle communication. `language.rs` manages preferences, launch options and bilingual errors. `panel.rs`, `layout.rs`, `view.rs`, `fan.rs`, `graphics.rs` and `window.rs` implement the UI and animations.
 
-如果在 Rust 项目中调用本库，注意 0.4.0 的设备和协议函数改为返回 `msi_argb::Error`。用 `error.text(Language::English)` 读取英文错误。默认的 `Display` 仍为中文。需要指定 SDK 时调用 `Device::open_with_sdk(true)`。
+If you use the Rust library, version 0.4.0 changes the error type of device and protocol functions to `msi_argb::Error`. Use `error.text(Language::English)` to read an English error. The default `Display` implementation still uses Chinese. Call `Device::open_with_sdk(true)` to request the SDK explicitly.
 
-## 许可证
+## License
 
-项目代码采用 [MIT 许可证](LICENSE)。微星官方 SDK 需单独获取，仓库不包含其二进制文件。MSI 和 Mystic Light 等名称归各自权利人所有。
+The project code is available under the [MIT License](LICENSE). Obtain the optional MSI SDK separately. This repository does not include MSI binaries. MSI and Mystic Light are trademarks of their respective owners.
