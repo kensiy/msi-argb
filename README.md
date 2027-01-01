@@ -32,22 +32,6 @@ cd msi-argb
 
 `status` only reads settings. In the GUI, edit a header and click **Apply to** to write the effect. The LED power and **Power cycle** buttons act immediately.
 
-## Change language
-
-On first launch, the app uses Simplified Chinese if the Windows display language is Chinese. Otherwise it uses English. Click **English** or **中文** in the upper-right corner to switch. You can also focus the button with Tab and press Enter or Space. Your selection, preview and unsaved edits stay in place. Switching languages does not write to the controller.
-
-The GUI and CLI share the preference in `%LOCALAPPDATA%\MSI-ARGB\language.txt`. To override it for one run, place `--lang en` or `--lang zh` before the command. This leaves the saved preference unchanged. You can combine `--lang` and `--sdk` in either order before the command.
-
-Run the following examples in the folder containing the executables. If you built from source, run `cd .\dist` first.
-
-```powershell
-.\msi-argb-gui.exe --lang en
-.\msi-argb.exe --lang zh status
-.\msi-argb.exe --lang en --help
-```
-
-Header names, hex colors, command arguments and the output of `models` stay the same in both languages.
-
 ## Motherboard coverage
 
 The native profiles cover **183 exact motherboard models**. Of these, 181 have controllable ARGB headers and two have RGB only. The [model list](MSI-ARGB-Models.csv) shows report size, fan preview count, ARGB count, header names and verification status. Run `msi-argb.exe models` for the list of native profiles.
@@ -66,7 +50,7 @@ The app checks the manufacturer, exact board model, USB IDs, HID usage, report I
 
 ## Using the GUI
 
-![English view with three independent header effects and the language button at the top right](preview.en.png)
+![Three fan previews showing different lighting effects on separate motherboard headers](preview.en.png)
 
 1. Open `msi-argb-gui.exe`. **Each controllable lighting header has one fan preview.** Multiple fans on a hub or daisy chain share one output. Even an unused header has settings. The app cannot count physical fans.
 2. Select a fan on the left or a header name on the right. Use **All** or **All ARGB** to edit a group. These options appear only when the grouping is useful. If the settings differ, choose an effect before applying it to the group.
@@ -78,6 +62,8 @@ The app reads the controller on startup, refresh and after applying changes. Whi
 
 **What the preview shows.** Each ring uses its header’s reported effect, color, speed and brightness. Breathing, flashing and rainbow effects are simulated. The app cannot measure LED output or match the hardware animation phase. Automatic colors and unknown effects may have no reliable color value, so the ring stays dark with a text label. The blades keep spinning at a constant speed even when the LEDs are off. Minimizing pauses drawing and releases the graphics cache after 1.5 seconds. The app does not read or adjust physical fan speed.
 
+Click **English** or **中文** in the upper-right corner to switch languages without losing pending edits. The GUI and CLI remember the same preference.
+
 ## Header and controller limits
 
 - JRAINBOW and JARGB_V2 are addressable headers. JARGB_V2 uses Gen1-compatible effects. The app does not switch Gen2 modes, change LED counts or send per-LED data. Gen2-only devices may ignore these reports.
@@ -88,7 +74,7 @@ The app reads the controller on startup, refresh and after applying changes. Whi
 
 ## PowerShell CLI
 
-These examples only read settings or preview a change. Use `status` to find the available header names.
+Run these examples in the folder containing the executables (`cd .\dist` after building from source). They only read settings or preview a change. Use `status` to find the available header names.
 
 ```powershell
 .\msi-argb.exe models
@@ -102,6 +88,8 @@ These examples only read settings or preview a change. Use `status` to find the 
 Removing `--dry-run` requests a write. Target `all`, `argb` or a header such as `jrainbow2`, `jargb_v2_1` or `jrgb1`. The effects `static`, `breathing`, `flashing`, `double-flash` and `lightning` require an RRGGBB color. The effects `rainbow-wave` and `off` take no color. Brightness ranges from 0 to 10 and speed from 0 to 2. The 290-byte protocol rounds odd brightness levels up to the next even level.
 
 `power on`, `power off` and `power cycle` affect the entire controller. Exit codes are 0 for success, 1 for a device error and 2 for an argument error.
+
+To override the language for one run, put `--lang en` or `--lang zh` before the command, as in `.\msi-argb.exe --lang en status`.
 
 ## Troubleshooting
 
