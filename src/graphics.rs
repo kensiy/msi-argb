@@ -6,7 +6,7 @@ use crate::{
     panel::{BASE, Panel},
     view,
 };
-use msi_argb::Setting;
+use msi_argb::{Language, Setting};
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -89,7 +89,8 @@ pub struct Canvas {
     fonts: Vec<IDWriteTextFormat>,
     layers: Option<FanLayers>,
     halos: Vec<Halo>,
-    _write: IDWriteFactory,
+    write: IDWriteFactory,
+    language: Language,
     _factory: ID2D1Factory,
     size: (u32, u32),
     dpi: f32,
@@ -113,11 +114,96 @@ fn bitmap(target: &ID2D1HwndRenderTarget, layer: fan::Layer, side: u32) -> Resul
     unsafe { target.CreateBitmap(size, Some(pixels.as_ptr().cast()), 4 * side, &props) }
 }
 
+#[test]
+fn english_effect_names_fit_at_minimum_width_and_font_transition() -> Result<()> {
+    use crate::layout::{Control, EFFECTS, MIN_H, MIN_W};
+
+    let language = Language::English;
+    let panel = Panel::new(msi_argb::Options {
+        language,
+        sdk: false,
+    });
+    // Measure the actual UI typeface. No window, GPU context or HID required.
+    let write: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+    let fonts = text_formats(&write, language)?;
+    for w in [MIN_W, 917., 918., 956.] {
+        let layout = Layout::new(w, MIN_H, &panel);
+        for effect in EFFECTS {
+            let ctrl = Control::Effect(effect);
+            let r = layout.area(ctrl);
+            let font = view::button_font(ctrl, r, layout.width, language);
+            let label = effect.label_in(language);
+            let text: Vec<_> = label.encode_utf16().collect();
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            // SAFETY: text, font, and output metrics are live throughout the calls.
+            unsafe {
+                write
+                    .CreateTextLayout(&text, &fonts[font as usize], r.w, r.h)?
+                    .GetMetrics(&mut metrics)?;
+            }
+            assert!(
+                metrics.width <= r.w && metrics.height <= r.h,
+                "{label} at {w}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn text_formats(write: &IDWriteFactory, lang: Language) -> Result<Vec<IDWriteTextFormat>> {
+    // SAFETY: the factory is live and both font and locale names are static.
+    unsafe {
+        let mut fonts = Vec::with_capacity(7);
+        let (family, locale) = match lang {
+            Language::Chinese => (w!("Microsoft YaHei UI"), w!("zh-CN")),
+            Language::English => (w!("Segoe UI"), w!("en-US")),
+        };
+        for (i, (points, bold)) in [
+            (14., false),
+            (13., false),
+            (15., true),
+            (21., true),
+            (17., false),
+            (16., true),
+            (13., false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let family = if i == Font::Code as usize {
+                w!("Consolas")
+            } else {
+                family
+            };
+            let f = write.CreateTextFormat(
+                family,
+                None,
+                if bold {
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD
+                } else {
+                    DWRITE_FONT_WEIGHT_NORMAL
+                },
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                points,
+                locale,
+            )?;
+            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            if i != Font::Notice as usize {
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            }
+            fonts.push(f);
+        }
+        Ok(fonts)
+    }
+}
+
 impl Canvas {
     pub fn new(
         hwnd: windows_sys::Win32::Foundation::HWND,
         size: (u32, u32),
         dpi: f32,
+        language: Language,
     ) -> Result<Self> {
         // SAFETY: the UI thread owns this live HWND. All interfaces are RAII
         // wrappers, and every borrowed parameter lives through its call.
@@ -140,50 +226,15 @@ impl Canvas {
                 },
             )?;
             let brush = target.CreateSolidColorBrush(&color(0, 1.), None)?;
-            let mut fonts = Vec::new();
-            for (i, (points, bold)) in [
-                (14., false),
-                (13., false),
-                (15., true),
-                (21., true),
-                (17., false),
-                (16., true),
-                (13., false),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let family = if i == Font::Code as usize {
-                    w!("Consolas")
-                } else {
-                    w!("Microsoft YaHei UI")
-                };
-                let f = write.CreateTextFormat(
-                    family,
-                    None,
-                    if bold {
-                        DWRITE_FONT_WEIGHT_SEMI_BOLD
-                    } else {
-                        DWRITE_FONT_WEIGHT_NORMAL
-                    },
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    points,
-                    w!("zh-CN"),
-                )?;
-                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                if i != Font::Notice as usize {
-                    f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                }
-                fonts.push(f);
-            }
+            let fonts = text_formats(&write, language)?;
             Ok(Self {
                 target,
                 brush,
                 fonts,
                 layers: None,
                 halos: Vec::new(),
-                _write: write,
+                write,
+                language,
                 _factory: factory,
                 size,
                 dpi,
@@ -201,6 +252,12 @@ impl Canvas {
         dpi: f32,
         mut full: bool,
     ) -> Result<()> {
+        if self.language != p.lang {
+            // Retain the render target, fan layers and animation timeline.
+            self.fonts = text_formats(&self.write, p.lang)?;
+            self.language = p.lang;
+            full = true;
+        }
         unsafe {
             if self.size != size || self.dpi != dpi {
                 self.target.Resize(&D2D_SIZE_U {

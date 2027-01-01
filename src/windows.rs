@@ -1,8 +1,8 @@
 mod power;
 
 use crate::{
-    Channel, Frame, REPORT_ID, REPORT_SIZE, Report, Setting, Snapshot, Target, Transport, legacy,
-    profiles, sdk,
+    Channel, Error, Frame, REPORT_ID, REPORT_SIZE, Report, Setting, Snapshot, Target, Transport,
+    legacy, profiles, sdk,
 };
 use std::{
     ffi::OsString,
@@ -32,23 +32,29 @@ use windows_sys::{
 // hidclass.h: HID_OUT_CTL_CODE(100), METHOD_OUT_DIRECT.
 const IOCTL_HID_GET_FEATURE: u32 = 0x000B_0192;
 
-fn last_error(action: &str) -> String {
-    format!("{action}失败，{}", io::Error::last_os_error())
+fn last_error(zh: &str, en: &str) -> Error {
+    Error::windows(zh, en, io::Error::last_os_error())
 }
 
 // Keep one named handle alive across the read/write/readback sequence. The GUI
 // and CLI must not interleave two full-report edits, even for different zones.
-fn begin_transaction() -> Result<OwnedHandle, String> {
+fn begin_transaction() -> Result<OwnedHandle, Error> {
     // SAFETY: static UTF-16 name. The successful handle is owned exactly once.
     unsafe {
         let raw = CreateEventW(null(), 1, 0, w!("Local\\MSI-ARGB-1462-7C94"));
         if raw.is_null() {
-            return Err(last_error("创建灯控操作锁"));
+            return Err(last_error(
+                "创建灯控操作锁",
+                "Creating the lighting control lock",
+            ));
         }
         let busy = GetLastError() == ERROR_ALREADY_EXISTS;
         let guard = OwnedHandle::from_raw_handle(raw);
         if busy {
-            return Err("另一个 MSI-ARGB 实例正在操作设备，请稍后重试".into());
+            return Err(Error::new(
+                "另一个 MSI-ARGB 实例正在操作设备，请稍后重试",
+                "Another MSI-ARGB instance is using the device. Try again shortly.",
+            ));
         }
         Ok(guard)
     }
@@ -59,7 +65,7 @@ fn wide_string(data: &[u16]) -> String {
     String::from_utf16_lossy(&data[..end])
 }
 
-fn bios_value(key: *const u16) -> Result<String, String> {
+fn bios_value(key: *const u16) -> Result<String, Error> {
     let mut buf = [0u16; 256];
     let mut bytes = size_of_val(&buf) as u32;
     // SAFETY: buf is writable for bytes, both input strings are NUL-terminated.
@@ -75,11 +81,14 @@ fn bios_value(key: *const u16) -> Result<String, String> {
         )
     };
     if status != ERROR_SUCCESS {
-        return Err(format!("无法读取主板型号，Windows 错误 {status}"));
+        return Err(Error::new(
+            format!("无法读取主板型号，Windows 错误 {status}"),
+            format!("Cannot read the motherboard identity. Windows error {status}."),
+        ));
     }
     Ok(wide_string(&buf).trim().to_owned())
 }
-pub fn board_name() -> Result<String, String> {
+pub fn board_name() -> Result<String, Error> {
     bios_value(w!("BaseBoardProduct"))
 }
 
@@ -126,13 +135,18 @@ impl Kind {
             || ((vid, pid) == (0x0db0, 0x0076)
                 && matches!(self,Self::Standard(p)|Self::Modern(p) if p.common))
     }
-    fn decode(self, raw: &[u8], second: Option<&[u8]>) -> Result<Frame, String> {
+    fn decode(self, raw: &[u8], second: Option<&[u8]>) -> Result<Frame, Error> {
         match self {
-            Self::Dual(p, _) => {
-                crate::dual::Dual::decode(raw, second.ok_or("缺少副控制器的回读报文")?, p)
-                    .map(Box::new)
-                    .map(Frame::Dual)
-            }
+            Self::Dual(p, _) => crate::dual::Dual::decode(
+                raw,
+                second.ok_or(Error::new(
+                    "缺少副控制器的回读报文",
+                    "Missing the secondary controller report.",
+                ))?,
+                p,
+            )
+            .map(Box::new)
+            .map(Frame::Dual),
             Self::Standard(p) => Report::for_board(raw, p).map(Frame::Standard),
             Self::Modern(p) => crate::modern::Modern::decode(raw, p).map(Frame::Modern),
             Self::Legacy(p) => legacy::Legacy::decode(raw, p).map(Frame::Legacy),
@@ -155,7 +169,7 @@ fn identity(path: &str) -> Option<(u16, u16)> {
         u16::from_str_radix(p, 16).ok()?,
     ))
 }
-fn hid_path(kind: Kind, aux: Option<u16>) -> Result<OsString, String> {
+fn hid_path(kind: Kind, aux: Option<u16>) -> Result<OsString, Error> {
     let mut guid = GUID::from_u128(0);
     // SAFETY: all CM list sizes are counts of UTF-16 units including terminators.
     unsafe { HidD_GetHidGuid(&mut guid) };
@@ -164,7 +178,10 @@ fn hid_path(kind: Kind, aux: Option<u16>) -> Result<OsString, String> {
         let mut n = 0;
         let rc = unsafe { CM_Get_Device_Interface_List_SizeW(&mut n, &guid, null(), flags) };
         if rc != CR_SUCCESS {
-            return Err(format!("无法查询 HID 列表，CM 错误 {rc}"));
+            return Err(Error::new(
+                format!("无法查询 HID 列表，CM 错误 {rc}"),
+                format!("Cannot query the HID list. CM error {rc}."),
+            ));
         }
         let mut buf = vec![0u16; n as usize];
         let rc =
@@ -173,7 +190,10 @@ fn hid_path(kind: Kind, aux: Option<u16>) -> Result<OsString, String> {
             continue; // another device was just connected
         }
         if rc != CR_SUCCESS {
-            return Err(format!("无法列举 HID 接口，CM 错误 {rc}"));
+            return Err(Error::new(
+                format!("无法列举 HID 接口，CM 错误 {rc}"),
+                format!("Cannot enumerate HID interfaces. CM error {rc}."),
+            ));
         }
         let mut matches = buf.split(|c| *c == 0).filter(|x| {
             let path = String::from_utf16_lossy(x).to_ascii_lowercase();
@@ -185,15 +205,24 @@ fn hid_path(kind: Kind, aux: Option<u16>) -> Result<OsString, String> {
                 None => kind.allows(vid, pid),
             }
         });
-        let path = matches
-            .next()
-            .ok_or_else(|| format!("找不到 MS-{:04X} 对应的 Mystic Light HID 设备", kind.id()))?;
+        let path = matches.next().ok_or_else(|| {
+            Error::new(
+                format!("找不到 MS-{:04X} 对应的 Mystic Light HID 设备", kind.id()),
+                format!("No Mystic Light HID device found for MS-{:04X}.", kind.id()),
+            )
+        })?;
         if matches.next().is_some() {
-            return Err("匹配多个灯控设备，已停止操作".into());
+            return Err(Error::new(
+                "匹配多个灯控设备，已停止操作",
+                "Multiple lighting devices matched. Operation stopped.",
+            ));
         }
         return Ok(OsString::from_wide(path));
     }
-    Err("设备列表持续变化，请稍后重试".into())
+    Err(Error::new(
+        "设备列表持续变化，请稍后重试",
+        "The device list keeps changing. Try again shortly.",
+    ))
 }
 
 // The path is only a filter. Check the actual device and HID collection on each open.
@@ -203,14 +232,14 @@ fn checked_open(
     path: &OsString,
     write: bool,
     overlapped: bool,
-) -> Result<(File, usize), String> {
+) -> Result<(File, usize), Error> {
     let flags = if overlapped { FILE_FLAG_OVERLAPPED } else { 0 };
     let file = OpenOptions::new()
         .read(true)
         .write(write)
         .custom_flags(flags)
         .open(path)
-        .map_err(|e| format!("打开 Mystic Light 失败，{e}"))?;
+        .map_err(|e| Error::windows("打开 Mystic Light", "Opening Mystic Light", e))?;
     let handle = file.as_raw_handle();
     let mut attrs = HIDD_ATTRIBUTES {
         Size: size_of::<HIDD_ATTRIBUTES>() as u32,
@@ -220,7 +249,7 @@ fn checked_open(
     // and is freed immediately after HidP_GetCaps, on both success and failure.
     unsafe {
         if !HidD_GetAttributes(handle, &mut attrs) {
-            return Err(last_error("读取 HID 标识"));
+            return Err(last_error("读取 HID 标识", "Reading the HID identity"));
         }
         let correct = match (kind, aux) {
             (Kind::Dual(_, id), Some(pid)) if pid == id => {
@@ -230,7 +259,10 @@ fn checked_open(
             (_, None) => kind.allows(attrs.VendorID, attrs.ProductID),
         };
         if !correct {
-            return Err("设备标识不匹配，已停止操作".into());
+            return Err(Error::new(
+                "设备标识不匹配，已停止操作",
+                "Device ID mismatch. Operation stopped.",
+            ));
         }
         if attrs.VendorID == 0x0db0 && aux.is_none() {
             let mut serial = [0u16; 128];
@@ -242,27 +274,42 @@ fn checked_open(
                 .to_ascii_uppercase()
                 .starts_with(&format!("{:04X}", kind.id()))
             {
-                return Err("通用 HID 设备的序列号与主板不匹配".into());
+                return Err(Error::new(
+                    "通用 HID 设备的序列号与主板不匹配",
+                    "The generic HID serial number does not match this motherboard.",
+                ));
             }
         }
         let mut data = 0;
         if !HidD_GetPreparsedData(handle, &mut data) {
-            return Err(last_error("获取 HID 描述符"));
+            return Err(last_error("获取 HID 描述符", "Getting the HID descriptor"));
         }
         let mut caps = HIDP_CAPS::default();
         let status = HidP_GetCaps(data, &mut caps);
         HidD_FreePreparsedData(data);
         if status != HIDP_STATUS_SUCCESS || (caps.UsagePage, caps.Usage) != (1, 0) {
-            return Err("不兼容的 HID 接口，预期 Usage Page 1、Usage 0".into());
+            return Err(Error::new(
+                "不兼容的 HID 接口，预期 Usage Page 1、Usage 0",
+                "Incompatible HID interface. Expected usage page 1, usage 0.",
+            ));
         }
         let length = caps.FeatureReportByteLength as usize;
         if length < kind.length() {
-            return Err(format!("HID Feature 缓冲区只有 {length} 字节"));
+            return Err(Error::new(
+                format!("HID Feature 缓冲区只有 {length} 字节"),
+                format!("HID feature buffer too small ({length} bytes)."),
+            ));
         }
         if overlapped && (caps.InputReportByteLength, caps.OutputReportByteLength) != (64, 64) {
-            return Err(format!(
-                "不兼容的 HID 总开关报告长度 {}/{}",
-                caps.InputReportByteLength, caps.OutputReportByteLength
+            return Err(Error::new(
+                format!(
+                    "不兼容的 HID 总开关报告长度 {}/{}",
+                    caps.InputReportByteLength, caps.OutputReportByteLength
+                ),
+                format!(
+                    "Incompatible HID master switch report lengths ({}/{}).",
+                    caps.InputReportByteLength, caps.OutputReportByteLength
+                ),
             ));
         }
         Ok((file, length))
@@ -280,7 +327,7 @@ struct Endpoint {
     capacity: usize,
 }
 impl Native {
-    fn open(model: &str, kind: Kind) -> Result<Self, String> {
+    fn open(model: &str, kind: Kind) -> Result<Self, Error> {
         let path = hid_path(kind, None)?;
         let second = if let Kind::Dual(_, pid) = kind {
             Some((hid_path(kind, Some(pid))?, pid))
@@ -294,10 +341,10 @@ impl Native {
             second,
         })
     }
-    fn connect(&self, write: bool) -> Result<Connection<'_>, String> {
+    fn connect(&self, write: bool) -> Result<Connection<'_>, Error> {
         let open = |path: &OsString, pid: Option<u16>| {
             let (file, capacity) = checked_open(self.kind, pid, path, write, false)?;
-            Ok::<_, String>(Endpoint { file, capacity })
+            Ok::<_, Error>(Endpoint { file, capacity })
         };
         // Open and validate both endpoints before any report can be written.
         let primary = open(&self.path, None)?;
@@ -312,10 +359,10 @@ impl Native {
             secondary,
         })
     }
-    fn read(&self) -> Result<Snapshot, String> {
+    fn read(&self) -> Result<Snapshot, Error> {
         self.connect(false)?.read()
     }
-    fn apply(&self, target: Target, setting: Setting) -> Result<Snapshot, String> {
+    fn apply(&self, target: Target, setting: Setting) -> Result<Snapshot, Error> {
         let _guard = begin_transaction()?;
         crate::apply(&mut self.connect(true)?, target, setting)
     }
@@ -325,7 +372,7 @@ enum Backend {
     Sdk(String, sdk::Sdk),
 }
 pub struct Device(Backend);
-fn sdk_snapshot(model: &str, ports: Vec<sdk::SdkZone>) -> Result<Snapshot, String> {
+fn sdk_snapshot(model: &str, ports: Vec<sdk::SdkZone>) -> Result<Snapshot, Error> {
     Snapshot::from_channels(
         model,
         ports
@@ -343,13 +390,18 @@ fn sdk_snapshot(model: &str, ports: Vec<sdk::SdkZone>) -> Result<Snapshot, Strin
     )
 }
 impl Device {
-    pub fn open() -> Result<Self, String> {
+    pub fn open() -> Result<Self, Error> {
+        Self::open_with_sdk(false)
+    }
+    pub fn open_with_sdk(force_sdk: bool) -> Result<Self, Error> {
         let model = board_name()?;
         let brand = bios_value(w!("BaseBoardManufacturer"))?.to_ascii_uppercase();
         if !(brand.starts_with("MICRO-STAR") || brand == "MSI" || brand.starts_with("MICRO STAR")) {
-            return Err(format!("未检测到微星主板，当前为 {model}"));
+            return Err(Error::new(
+                format!("未检测到微星主板，当前为 {model}"),
+                format!("No MSI motherboard detected. Current board: {model}."),
+            ));
         }
-        let force_sdk = std::env::args_os().nth(1).is_some_and(|a| a == "--sdk");
         if !force_sdk && let Some(kind) = Kind::identify(&model) {
             return Ok(Self(Backend::Native(Native::open(&model, kind)?)));
         }
@@ -357,18 +409,21 @@ impl Device {
             if force_sdk {
                 e
             } else {
-                format!("{model} 暂无原生配置。{e}")
+                e.context(
+                    &format!("{model} 暂无原生配置。"),
+                    &format!("No native profile for {model}."),
+                )
             }
         })?;
         Ok(Self(Backend::Sdk(model, api)))
     }
-    pub fn read(&self) -> Result<Snapshot, String> {
+    pub fn read(&self) -> Result<Snapshot, Error> {
         match &self.0 {
             Backend::Native(n) => n.read(),
             Backend::Sdk(m, api) => sdk_snapshot(m, api.read()?),
         }
     }
-    pub fn apply(&self, t: Target, s: Setting) -> Result<Snapshot, String> {
+    pub fn apply(&self, t: Target, s: Setting) -> Result<Snapshot, Error> {
         match &self.0 {
             Backend::Native(n) => n.apply(t, s),
             Backend::Sdk(m, api) => {
@@ -378,21 +433,24 @@ impl Device {
             }
         }
     }
-    fn with_power(&self) -> Result<&Native, String> {
+    fn with_power(&self) -> Result<&Native, Error> {
         match &self.0 {
             Backend::Native(n) if n.kind.power() => Ok(n),
-            _ => Err("当前控制器的 LED 总开关协议尚未验证，可按接口选择关闭灯效".into()),
+            _ => Err(Error::new(
+                "当前控制器的 LED 总开关协议尚未验证，可按接口选择关闭灯效",
+                "Master LED control is unverified on this controller. Select headers and apply Off instead.",
+            )),
         }
     }
-    pub fn power(&self, change: Option<bool>) -> Result<bool, String> {
+    pub fn power(&self, change: Option<bool>) -> Result<bool, Error> {
         self.with_power()?.power(change)
     }
-    pub fn cycle_power(&self) -> Result<Snapshot, String> {
+    pub fn cycle_power(&self) -> Result<Snapshot, Error> {
         self.with_power()?.cycle_power()
     }
 }
 
-fn read_feature(endpoint: &Endpoint, kind: Kind) -> Result<Vec<u8>, String> {
+fn read_feature(endpoint: &Endpoint, kind: Kind) -> Result<Vec<u8>, Error> {
     let Endpoint { file, capacity } = endpoint;
     let capacity = *capacity;
     // Unlike HidD_GetFeature, DeviceIoControl reports the actual transfer size.
@@ -415,12 +473,15 @@ fn read_feature(endpoint: &Endpoint, kind: Kind) -> Result<Vec<u8>, String> {
         )
     };
     if ok == 0 {
-        return Err(last_error("读取 HID 灯效"));
+        return Err(last_error("读取 HID 灯效", "Reading HID lighting settings"));
     }
     if count as usize != kind.length() {
-        return Err(format!(
-            "HID 报文长度不符，实际 {count}，预期 {}",
-            kind.length()
+        return Err(Error::new(
+            format!("HID 报文长度不符，实际 {count}，预期 {}", kind.length()),
+            format!(
+                "HID report size mismatch. Received {count} bytes, expected {}.",
+                kind.length()
+            ),
         ));
     }
     buf.truncate(count as usize);
@@ -433,7 +494,7 @@ struct Connection<'a> {
     secondary: Option<Endpoint>,
 }
 impl Transport for Connection<'_> {
-    fn read(&mut self) -> Result<Snapshot, String> {
+    fn read(&mut self) -> Result<Snapshot, Error> {
         let n = self.native;
         let raw = read_feature(&self.primary, n.kind)?;
         let other = self
@@ -444,27 +505,37 @@ impl Transport for Connection<'_> {
         let frame = n.kind.decode(&raw, other.as_deref())?;
         Ok(Snapshot::native(&n.model, frame, n.kind.power()))
     }
-    fn send(&mut self, frame: &Frame) -> Result<(), String> {
+    fn send(&mut self, frame: &Frame) -> Result<(), Error> {
         let kind = self.native.kind;
         match (kind, frame, &self.secondary) {
             (Kind::Dual(..), Frame::Dual(pair), Some(endpoint)) => {
                 send_feature(&self.primary, kind, pair.primary.as_bytes())?;
-                send_feature(endpoint, kind, pair.auxiliary.as_bytes())
-                    .map_err(|e| format!("主控已写入，副控发送失败。请刷新。{e}"))
+                send_feature(endpoint, kind, pair.auxiliary.as_bytes()).map_err(|e| {
+                    e.context(
+                        "主控已写入，副控发送失败。请刷新。",
+                        "Primary updated, but the secondary write failed. Refresh the device.",
+                    )
+                })
             }
             (Kind::Standard(_), Frame::Standard(_), None)
             | (Kind::Legacy(_), Frame::Legacy(_), None)
             | (Kind::Modern(_), Frame::Modern(_), None) => {
                 send_feature(&self.primary, kind, frame.bytes())
             }
-            _ => Err("设备和报文类型不符，已停止操作".into()),
+            _ => Err(Error::new(
+                "设备和报文类型不符，已停止操作",
+                "The report type does not match the device. Operation stopped.",
+            )),
         }
     }
 }
-fn send_feature(endpoint: &Endpoint, kind: Kind, bytes: &[u8]) -> Result<(), String> {
+fn send_feature(endpoint: &Endpoint, kind: Kind, bytes: &[u8]) -> Result<(), Error> {
     let mut buf = vec![0; endpoint.capacity];
     if bytes.len() != kind.length() || bytes[0] != kind.report_id() || bytes.last() != Some(&0) {
-        return Err("写入格式与主板不符".into());
+        return Err(Error::new(
+            "写入格式与主板不符",
+            "The output format does not match this motherboard.",
+        ));
     }
     buf[..bytes.len()].copy_from_slice(bytes);
     // SAFETY: the endpoint and full padded buffer are live until completion.
@@ -477,7 +548,7 @@ fn send_feature(endpoint: &Endpoint, kind: Kind, bytes: &[u8]) -> Result<(), Str
     } {
         Ok(())
     } else {
-        Err(last_error("写入 HID 灯效"))
+        Err(last_error("写入 HID 灯效", "Writing HID lighting settings"))
     }
 }
 

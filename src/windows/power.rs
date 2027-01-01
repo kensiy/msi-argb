@@ -1,5 +1,6 @@
 //! The master LED switch uses separate 64-byte output/input reports.
 use super::{Native, Snapshot, checked_open, last_error};
+use crate::Error;
 use std::{
     fs::File,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -25,7 +26,7 @@ const QUERY: Packet = {
 };
 
 impl Native {
-    pub fn power(&self, change: Option<bool>) -> Result<bool, String> {
+    pub fn power(&self, change: Option<bool>) -> Result<bool, Error> {
         let _guard = super::begin_transaction()?;
         self.read()?; // Validate the lighting report before sending any output.
         run(change, self.channel()?)
@@ -33,25 +34,31 @@ impl Native {
 
     /// The firmware may report "on" after resume while all outputs stay dark.
     /// Explicitly cycle the global gate without ever sending a 0x52 feature.
-    pub fn cycle_power(&self) -> Result<Snapshot, String> {
+    pub fn cycle_power(&self) -> Result<Snapshot, Error> {
         let _guard = super::begin_transaction()?;
         let before = self.read()?;
         cycle(self.channel()?, || thread::sleep(Duration::from_secs(3)))?;
-        let after = self
-            .read()
-            .map_err(|e| format!("总开关已开启，读取分区失败。{e}"))?;
+        let after = self.read().map_err(|e| {
+            e.context(
+                "总开关已开启，读取分区失败。",
+                "LED power is on, but reading the headers failed.",
+            )
+        })?;
         if !after
             .frame
             .as_ref()
             .zip(before.frame.as_ref())
             .is_some_and(|(a, b)| a.matches_output(b))
         {
-            return Err("总开关已开启，但分区配置发生变化，请刷新设备".into());
+            return Err(Error::new(
+                "总开关已开启，但分区配置发生变化，请刷新设备",
+                "LED power is on, but header settings changed. Refresh the device.",
+            ));
         }
         Ok(after)
     }
 
-    fn channel(&self) -> Result<impl FnMut(Packet) -> Result<Packet, String> + use<>, String> {
+    fn channel(&self) -> Result<impl FnMut(Packet) -> Result<Packet, Error> + use<>, Error> {
         let (file, _) = checked_open(self.kind, None, &self.path, true, true)?;
         Ok(move |mut request| {
             transfer(&file, &mut request, true)?;
@@ -63,20 +70,23 @@ impl Native {
     }
 }
 
-fn decode(reply: Packet) -> Result<bool, String> {
+fn decode(reply: Packet) -> Result<bool, Error> {
     let mut expected = QUERY;
     expected[1] = 0x5a;
     expected[6] = reply[6];
     if reply != expected || reply[6] > 1 {
-        return Err("灯效总开关返回了无法识别的状态".into());
+        return Err(Error::new(
+            "灯效总开关返回了无法识别的状态",
+            "The master LED switch returned an unknown state.",
+        ));
     }
     Ok(reply[6] == 1)
 }
 
 fn run(
     change: Option<bool>,
-    mut exchange: impl FnMut(Packet) -> Result<Packet, String>,
-) -> Result<bool, String> {
+    mut exchange: impl FnMut(Packet) -> Result<Packet, Error>,
+) -> Result<bool, Error> {
     let current = decode(exchange(QUERY)?)?;
     let Some(wanted) = change.filter(|&v| v != current) else {
         return Ok(current);
@@ -85,24 +95,32 @@ fn run(
 }
 
 fn cycle(
-    mut exchange: impl FnMut(Packet) -> Result<Packet, String>,
+    mut exchange: impl FnMut(Packet) -> Result<Packet, Error>,
     wait: impl FnOnce(),
-) -> Result<(), String> {
+) -> Result<(), Error> {
     // Verify that the device speaks this protocol before attempting a change.
     decode(exchange(QUERY)?)?;
     let off = set_verified(false, &mut exchange);
     // Even an unacknowledged OFF can have taken effect. Always attempt ON.
     wait();
-    set_verified(true, &mut exchange)
-        .map_err(|e| format!("未能确认总开关重新开启，请尝试手动开启。{e}"))?;
-    off.map(|_| ())
-        .map_err(|_| "已确认总开关开启，但无法确认先前的关闭步骤".into())
+    set_verified(true, &mut exchange).map_err(|e| {
+        e.context(
+            "未能确认总开关重新开启，请尝试手动开启。",
+            "Could not confirm that LED power is back on. Try turning it on manually.",
+        )
+    })?;
+    off.map(|_| ()).map_err(|_| {
+        Error::new(
+            "已确认总开关开启，但无法确认先前的关闭步骤",
+            "LED power is now on. The previous off step could not be confirmed.",
+        )
+    })
 }
 
 fn set_verified(
     wanted: bool,
-    exchange: &mut impl FnMut(Packet) -> Result<Packet, String>,
-) -> Result<bool, String> {
+    exchange: &mut impl FnMut(Packet) -> Result<Packet, Error>,
+) -> Result<bool, Error> {
     let mut set = [0; 64];
     set[0] = 1;
     set[1] = 0xbb;
@@ -111,19 +129,27 @@ fn set_verified(
     let actual = exchange(set)
         .and_then(|_| exchange(QUERY))
         .and_then(decode)
-        .map_err(|e| format!("已尝试切换灯效总开关，无法确认结果。{e}"))?;
+        .map_err(|e| {
+            e.context(
+                "已尝试切换灯效总开关，无法确认结果。",
+                "LED power command sent. Could not confirm the result.",
+            )
+        })?;
     if actual != wanted {
-        return Err("灯效总开关回读与预期不符，请检查其他灯控软件".into());
+        return Err(Error::new(
+            "灯效总开关回读与预期不符，请检查其他灯控软件",
+            "LED power differs from the requested state. Check other lighting apps.",
+        ));
     }
     Ok(actual)
 }
 
-fn transfer(file: &File, packet: &mut Packet, write: bool) -> Result<(), String> {
+fn transfer(file: &File, packet: &mut Packet, write: bool) -> Result<(), Error> {
     let handle = file.as_raw_handle();
-    let action = if write {
-        "发送总开关命令"
+    let (zh, en) = if write {
+        ("发送总开关命令", "Sending the LED power command")
     } else {
-        "接收总开关回复"
+        ("接收总开关回复", "Receiving the LED power response")
     };
     let len = packet.len() as u32;
     // SAFETY: each request has its own manual-reset event. The file, packet,
@@ -131,7 +157,7 @@ fn transfer(file: &File, packet: &mut Packet, write: bool) -> Result<(), String>
     unsafe {
         let raw = CreateEventW(null(), 1, 0, null());
         if raw.is_null() {
-            return Err(last_error("创建 HID 事件"));
+            return Err(last_error("创建 HID 事件", "Creating the HID event"));
         }
         let event = OwnedHandle::from_raw_handle(raw);
         let mut op = OVERLAPPED {
@@ -145,7 +171,7 @@ fn transfer(file: &File, packet: &mut Packet, write: bool) -> Result<(), String>
             ReadFile(handle, packet.as_mut_ptr(), len, null_mut(), ptr)
         };
         if ok == 0 && GetLastError() != ERROR_IO_PENDING {
-            return Err(last_error(action));
+            return Err(last_error(zh, en));
         }
         let mut count = 0;
         if GetOverlappedResultEx(handle, ptr, &mut count, 1000, 0) == 0 {
@@ -154,14 +180,18 @@ fn transfer(file: &File, packet: &mut Packet, write: bool) -> Result<(), String>
             CancelIoEx(handle, ptr);
             GetOverlappedResult(handle, ptr, &mut count, 1);
             return Err(if err == WAIT_TIMEOUT {
-                format!("{action}超时")
+                Error::new(format!("{zh}超时"), format!("{en} timed out."))
             } else {
-                format!("{action}失败，Windows 错误 {err}")
+                Error::new(
+                    format!("{zh}失败，Windows 错误 {err}"),
+                    format!("{en} failed. Windows error {err}."),
+                )
             });
         }
         if count != len {
-            return Err(format!(
-                "{action}长度异常，预期 {len} 字节，实际 {count} 字节"
+            return Err(Error::new(
+                format!("{zh}长度异常，预期 {len} 字节，实际 {count} 字节"),
+                format!("{en} failed. Expected {len} bytes, got {count}."),
             ));
         }
     }
@@ -252,7 +282,7 @@ mod tests {
                 }
                 commands.push(request[6]);
                 if request[6] == 0 {
-                    Err("timeout".into())
+                    Err(Error::new("timeout", "timeout"))
                 } else {
                     Ok([0; 64])
                 }

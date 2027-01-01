@@ -1,3 +1,4 @@
+use crate::{Error, Language};
 use std::fmt;
 
 pub(crate) const REPORT_SIZE: usize = 185;
@@ -85,6 +86,13 @@ pub enum Target {
 }
 
 impl Target {
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::All => lang.text("全部接口", "all headers"),
+            Self::Argb => lang.text("全部 ARGB", "all ARGB headers"),
+            Self::One(zone) => zone.name(),
+        }
+    }
     pub fn contains(self, zone: Zone) -> bool {
         match self {
             Self::All => true,
@@ -96,11 +104,7 @@ impl Target {
 
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::All => f.write_str("全部接口"),
-            Self::Argb => f.write_str("全部 ARGB"),
-            Self::One(zone) => zone.fmt(f),
-        }
+        f.write_str(self.label(Language::Chinese))
     }
 }
 
@@ -139,14 +143,17 @@ impl Effect {
         }
     }
     pub fn label(self) -> &'static str {
+        self.label_in(Language::Chinese)
+    }
+    pub fn label_in(self, lang: Language) -> &'static str {
         match self {
-            Self::Off => "关闭",
-            Self::Static => "常亮",
-            Self::Breathing => "呼吸",
-            Self::Flashing => "闪烁",
-            Self::DoubleFlash => "双闪",
-            Self::Lightning => "闪电",
-            Self::RainbowWave => "彩虹波",
+            Self::Off => lang.text("关闭", "Off"),
+            Self::Static => lang.text("常亮", "Static"),
+            Self::Breathing => lang.text("呼吸", "Breathing"),
+            Self::Flashing => lang.text("闪烁", "Flashing"),
+            Self::DoubleFlash => lang.text("双闪", "Double Flash"),
+            Self::Lightning => lang.text("闪电", "Lightning"),
+            Self::RainbowWave => lang.text("彩虹波", "Rainbow Wave"),
         }
     }
     pub fn uses_color(self) -> bool {
@@ -157,10 +164,13 @@ impl Effect {
     }
 }
 
-pub fn parse_color(text: &str) -> Result<[u8; 3], String> {
+pub fn parse_color(text: &str) -> Result<[u8; 3], Error> {
     let hex = text.strip_prefix('#').unwrap_or(text);
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("颜色应为六位十六进制数，如 38BDF8".into());
+        return Err(Error::new(
+            "颜色应为六位十六进制数，如 38BDF8",
+            "Enter a six-digit hex color, such as 38BDF8.",
+        ));
     }
     let [_, r, g, b] = u32::from_str_radix(hex, 16).unwrap().to_be_bytes();
     Ok([r, g, b])
@@ -179,12 +189,18 @@ pub struct Setting {
 }
 
 impl Setting {
-    pub fn validate(self, target: Target) -> Result<(), String> {
+    pub fn validate(self, target: Target) -> Result<(), Error> {
         if self.brightness > 10 || self.speed > 2 {
-            return Err("亮度范围为 0–10，速度范围为 0–2".into());
+            return Err(Error::new(
+                "亮度范围为 0–10，速度范围为 0–2",
+                "Brightness must be 0–10 and speed must be 0–2.",
+            ));
         }
         if self.effect == Effect::RainbowWave && matches!(target,Target::One(z) if !z.argb()) {
-            return Err("所选接口不支持独立彩虹波".into());
+            return Err(Error::new(
+                "所选接口不支持独立彩虹波",
+                "Rainbow Wave is unavailable on this header alone.",
+            ));
         }
         Ok(())
     }
@@ -200,28 +216,40 @@ fn port_mask(ports: impl IntoIterator<Item = Zone>) -> u16 {
 }
 
 impl Report {
-    pub fn decode(data: &[u8]) -> Result<Self, String> {
-        let bytes: [u8; REPORT_SIZE] = data
-            .try_into()
-            .map_err(|_| format!("0x52 实际返回 {} 字节，预期 {REPORT_SIZE} 字节", data.len()))?;
+    pub fn decode(data: &[u8]) -> Result<Self, Error> {
+        let bytes: [u8; REPORT_SIZE] = data.try_into().map_err(|_| {
+            Error::new(
+                format!("0x52 实际返回 {} 字节，预期 {REPORT_SIZE} 字节", data.len()),
+                format!(
+                    "0x52 returned {} bytes. Expected {REPORT_SIZE}.",
+                    data.len()
+                ),
+            )
+        })?;
         if bytes[0] != REPORT_ID {
-            return Err(format!("无效的报告 ID 0x{:02X}", bytes[0]));
+            return Err(Error::new(
+                format!("无效的报告 ID 0x{:02X}", bytes[0]),
+                format!("Invalid report ID 0x{:02X}.", bytes[0]),
+            ));
         }
         if bytes[1..SAVE].iter().all(|&b| b == 0) || bytes[1..SAVE].iter().all(|&b| b == 255) {
-            return Err("0x52 报告内容为空，已停止操作".into());
+            return Err(Error::new(
+                "0x52 报告内容为空，已停止操作",
+                "Empty 0x52 report. Operation stopped.",
+            ));
         }
         Ok(Self(
             bytes,
             port_mask([Zone::Jrgb1, Zone::Jrainbow1, Zone::Jrainbow2]),
         ))
     }
-    pub(crate) fn for_board(
-        data: &[u8],
-        profile: crate::profiles::Profile,
-    ) -> Result<Self, String> {
+    pub(crate) fn for_board(data: &[u8], profile: crate::profiles::Profile) -> Result<Self, Error> {
         let mut frame = Self::decode(data)?;
         if profile.argb > 3 || profile.rgb > 2 || profile.argb + profile.rgb == 0 {
-            return Err("未识别的 185 字节接口布局".into());
+            return Err(Error::new(
+                "未识别的 185 字节接口布局",
+                "Unknown header layout for the 185-byte report.",
+            ));
         }
         frame.1 = port_mask(profile.zones());
         Ok(frame)
@@ -294,29 +322,18 @@ impl Report {
     }
 
     pub fn describe(&self, zone: Zone) -> String {
-        let state = if self.linked(zone) {
-            "同步"
-        } else {
-            "独立"
+        self.describe_in(zone, Language::Chinese)
+    }
+
+    pub fn describe_in(&self, zone: Zone, lang: Language) -> String {
+        let Some(setting) = self.setting(zone) else {
+            let state = crate::channel::link_label(self.linked(zone), lang);
+            let mode = lang.text("其他模式", "Unknown mode");
+            return format!("{state}  {mode} 0x{:02X}", self.0[self.offset(zone)]);
         };
-        let Some(s) = self.setting(zone) else {
-            return format!("{state}  其他模式 0x{:02X}", self.0[self.offset(zone)]);
-        };
-        let mut parts = vec![state.to_owned(), s.effect.label().to_owned()];
-        if s.effect.uses_color() {
-            if self.0[self.offset(zone) + 8] & 0x80 != 0 {
-                parts.push(color_hex(s.color));
-            } else {
-                parts.push("自动配色".into());
-            }
-        }
-        if s.effect != Effect::Off {
-            parts.push(format!("亮度 {}/10", s.brightness));
-        }
-        if s.effect.uses_speed() {
-            parts.push(format!("速度 {}", s.speed));
-        }
-        parts.join("  ")
+        let mut port = crate::Channel::new(zone, Some(setting), self.linked(zone));
+        port.auto_color = self.0[self.offset(zone) + 8] & 0x80 == 0;
+        port.describe_in(lang)
     }
 
     fn encode(&mut self, i: usize, s: Setting) {
@@ -338,13 +355,16 @@ impl Report {
         }
     }
 
-    pub fn preview(&self, target: Target, setting: Setting) -> Result<Self, String> {
+    pub fn preview(&self, target: Target, setting: Setting) -> Result<Self, Error> {
         setting.validate(target)?;
         if self.direct() {
-            return Err("设备正处于逐灯直控模式，请先退出直控并切回普通灯效".into());
+            return Err(Error::new(
+                "设备正处于逐灯直控模式，请先退出直控并切回普通灯效",
+                "Exit per-LED mode and switch back to standard effects first.",
+            ));
         }
         if !self.zones().any(|z| target.contains(z)) {
-            return Err(format!("主板没有可控制的 {target}"));
+            return Err(Error::missing_header(target));
         }
         let mut next = self.temporary();
         // Both 12V outputs share a link bit. Detaching either makes the other
@@ -357,8 +377,13 @@ impl Report {
                     .setting(other)
                     .is_none_or(|s| s.effect == Effect::RainbowWave)
                 {
-                    return Err(format!(
-                        "两路 JRGB 共用同步开关，无法单独保留 {other} 的同步效果。请先对全部接口设置单色效果"
+                    return Err(Error::new(
+                        format!(
+                            "两路 JRGB 共用同步开关，无法单独保留 {other} 的同步效果。请先对全部接口设置单色效果"
+                        ),
+                        format!(
+                            "The JRGB headers share a sync switch. To preserve {other}, apply a single-color effect to all headers first."
+                        ),
                     ));
                 }
                 let i = other.field().unwrap().0;
@@ -373,7 +398,10 @@ impl Report {
             next.0[SYNC + 8] |= 1;
         }
         for zone in self.zones().filter(|&z| target.contains(z)) {
-            let (i, flag, mask) = zone.field().ok_or("该接口没有可用的报文布局")?;
+            let (i, flag, mask) = zone.field().ok_or(Error::new(
+                "该接口没有可用的报文布局",
+                "No known report layout for this header.",
+            ))?;
             if target == Target::All {
                 next.0[flag] |= mask;
             } else {

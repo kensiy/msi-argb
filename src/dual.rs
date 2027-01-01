@@ -2,7 +2,7 @@
 //! headers live on the first MCU. Do not treat these as regular 7B10
 //! boards, or send the first frame to both controllers.
 use crate::{
-    Channel, Effect, Report, Setting, Target,
+    Channel, Effect, Error, Report, Setting, Target,
     profiles::{Profile, product_name},
 };
 
@@ -37,7 +37,7 @@ pub(crate) struct Dual {
 }
 
 impl Dual {
-    pub fn decode(first: &[u8], second: &[u8], profile: Profile) -> Result<Self, String> {
+    pub fn decode(first: &[u8], second: &[u8], profile: Profile) -> Result<Self, Error> {
         Ok(Self {
             primary: Report::for_board(first, profile)?,
             auxiliary: Report::decode(second)?,
@@ -65,9 +65,12 @@ impl Dual {
             auxiliary: self.auxiliary.temporary(),
         }
     }
-    pub fn preview(&self, t: Target, s: Setting) -> Result<Self, String> {
+    pub fn preview(&self, t: Target, s: Setting) -> Result<Self, Error> {
         if self.blocked() {
-            return Err("双控制器处于逐灯直控模式".into());
+            return Err(Error::new(
+                "双控制器处于逐灯直控模式",
+                "The dual controller is in per-LED mode.",
+            ));
         }
         let mut next = self.temporary();
         if t == Target::All {

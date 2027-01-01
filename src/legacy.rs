@@ -5,7 +5,7 @@
 //! Physical JRGB and JRAINBOW counts are from MSI's internal connector
 //! specifications for each named board. No JCORSAIR or onboard LED writes.
 
-use crate::{Channel, Effect, Setting, Target, Zone, profiles::product_name};
+use crate::{Channel, Effect, Error, Setting, Target, Zone, profiles::product_name};
 
 const MASTER: usize = 41;
 const CUSTOM: u8 = 0x80;
@@ -102,16 +102,25 @@ pub(crate) struct Legacy {
 }
 
 impl Legacy {
-    pub fn decode(bytes: &[u8], profile: LegacyProfile) -> Result<Self, String> {
+    pub fn decode(bytes: &[u8], profile: LegacyProfile) -> Result<Self, Error> {
         if !models().any(|(_, p)| profile == p) {
-            return Err("旧款主板控制器和报文长度不匹配".into());
+            return Err(Error::new(
+                "旧款主板控制器和报文长度不匹配",
+                "The report length does not match this legacy controller.",
+            ));
         }
         if bytes.len() != profile.len || bytes[0] != 0x52 {
-            return Err(format!("该主板需要 {} 字节的 0x52 灯效报文", profile.len));
+            return Err(Error::new(
+                format!("该主板需要 {} 字节的 0x52 灯效报文", profile.len),
+                format!("This board requires a {}-byte 0x52 report.", profile.len),
+            ));
         }
         let payload = &bytes[1..profile.len - 1];
         if payload.iter().all(|&x| x == 0) || payload.iter().all(|&x| x == 0xff) {
-            return Err("灯效报文为空，请检查灯控器".into());
+            return Err(Error::new(
+                "灯效报文为空，请检查灯控器",
+                "Empty lighting report. Check the controller.",
+            ));
         }
         Ok(Self {
             bytes: bytes.to_vec(),
@@ -190,16 +199,22 @@ impl Legacy {
         }
     }
 
-    pub fn preview(&self, target: Target, setting: Setting) -> Result<Self, String> {
+    pub fn preview(&self, target: Target, setting: Setting) -> Result<Self, Error> {
         setting.validate(target)?;
         if self.direct() {
-            return Err("请先退出逐灯直控，再设置灯效".into());
+            return Err(Error::new(
+                "请先退出逐灯直控，再设置灯效",
+                "Exit per-LED mode before setting an effect.",
+            ));
         }
         if !self.profile.ports().any(|p| target.contains(p.zone)) {
-            return Err(format!("主板没有可控制的 {target}"));
+            return Err(Error::missing_header(target));
         }
         if setting.effect == Effect::RainbowWave && target == Target::All {
-            return Err("该主板的彩虹波仅可应用到 ARGB 接口".into());
+            return Err(Error::new(
+                "该主板的彩虹波仅可应用到 ARGB 接口",
+                "This board supports Rainbow Wave on ARGB headers only.",
+            ));
         }
         let mut next = self.temporary();
         // Write only the requested header blocks. A board-wide sync command
@@ -216,9 +231,12 @@ impl Legacy {
                     .setting(p)
                     .is_none_or(|s| s.effect == Effect::RainbowWave)
                 {
-                    return Err(format!(
-                        "两路 JRGB 共用同步位，无法单独保留 {} 的效果",
-                        p.zone
+                    return Err(Error::new(
+                        format!("两路 JRGB 共用同步位，无法单独保留 {} 的效果", p.zone),
+                        format!(
+                            "The JRGB headers share a sync bit. Cannot preserve the effect on {}.",
+                            p.zone
+                        ),
                     ));
                 }
                 let src = self.block(p);

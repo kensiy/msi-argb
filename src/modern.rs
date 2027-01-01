@@ -3,7 +3,7 @@
 //! Enum_LedArea describe a 0x50 report with eighteen 16-byte areas.
 //! Gen2 and direct control have separate protocols. Never switch them here.
 
-use crate::{Channel, Effect, Setting, Target, Zone, modern_models, profiles::Profile};
+use crate::{Channel, Effect, Error, Setting, Target, Zone, modern_models, profiles::Profile};
 
 const AREA_SIZE: usize = 16;
 const SYNC_AREA: usize = 17;
@@ -68,16 +68,25 @@ pub(crate) struct Modern {
 }
 
 impl Modern {
-    pub fn decode(bytes: &[u8], profile: Profile) -> Result<Self, String> {
+    pub fn decode(bytes: &[u8], profile: Profile) -> Result<Self, Error> {
         if !modern_models::models().any(|(_, p)| p == profile) {
-            return Err("主板配置与 290 字节灯效协议不匹配".into());
+            return Err(Error::new(
+                "主板配置与 290 字节灯效协议不匹配",
+                "The board profile does not match the 290-byte protocol.",
+            ));
         }
         if bytes.len() != SAVE + 1 || bytes[0] != 0x50 {
-            return Err("该主板需要 290 字节的 0x50 灯效报文".into());
+            return Err(Error::new(
+                "该主板需要 290 字节的 0x50 灯效报文",
+                "This board requires a 290-byte 0x50 report.",
+            ));
         }
         let data = &bytes[1..SAVE];
         if data.iter().all(|&b| b == 0) || data.iter().all(|&b| b == 0xff) {
-            return Err("0x50 灯效报文为空，已停止操作".into());
+            return Err(Error::new(
+                "0x50 灯效报文为空，已停止操作",
+                "Empty 0x50 report. Operation stopped.",
+            ));
         }
         Ok(Self {
             bytes: bytes.to_vec(),
@@ -131,24 +140,35 @@ impl Modern {
             .collect()
     }
 
-    pub fn preview(&self, target: Target, s: Setting) -> Result<Self, String> {
+    pub fn preview(&self, target: Target, s: Setting) -> Result<Self, Error> {
         s.validate(target)?;
         if self.direct() {
-            return Err("请先退出逐灯直控，再设置灯效".into());
+            return Err(Error::new(
+                "请先退出逐灯直控，再设置灯效",
+                "Exit per-LED mode before setting an effect.",
+            ));
         }
         let mut selected = ports(self.profile)
             .filter(|&(zone, _)| target.contains(zone))
             .peekable();
         if selected.peek().is_none() {
-            return Err(format!("主板没有可控制的 {target}"));
+            return Err(Error::missing_header(target));
         }
         if s.effect == Effect::RainbowWave && target == Target::All && self.profile.rgb != 0 {
-            return Err("该主板的彩虹波仅可应用到 ARGB 接口".into());
+            return Err(Error::new(
+                "该主板的彩虹波仅可应用到 ARGB 接口",
+                "This board supports Rainbow Wave on ARGB headers only.",
+            ));
         }
-        let (_, mode) = MODES
-            .iter()
-            .find(|(e, _)| *e == s.effect)
-            .ok_or_else(|| format!("该主板不支持{}", s.effect.label()))?;
+        let (_, mode) = MODES.iter().find(|(e, _)| *e == s.effect).ok_or_else(|| {
+            Error::new(
+                format!("该主板不支持{}", s.effect.label()),
+                format!(
+                    "This board does not support {}.",
+                    s.effect.label_in(crate::Language::English)
+                ),
+            )
+        })?;
 
         // Even All means all exposed headers. Writing the shared SelectAll
         // area could silently recolor onboard LEDs, JAF and JPIPE.

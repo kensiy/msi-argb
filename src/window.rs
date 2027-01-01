@@ -4,6 +4,7 @@ use crate::{
     layout::{Control, Layout, MIN_H, MIN_W},
     panel::{Action, Panel},
 };
+use msi_argb::{Error, Language, Options};
 use std::{
     cell::RefCell,
     ptr::{null, null_mut},
@@ -43,6 +44,13 @@ struct Window {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
+fn window_title(lang: Language) -> Vec<u16> {
+    wide(&format!(
+        "MSI-ARGB  ·  {}  v{}",
+        lang.text("主板灯效", "Motherboard lighting"),
+        env!("CARGO_PKG_VERSION")
+    ))
+}
 pub fn error(s: &str) {
     unsafe {
         MessageBoxW(null_mut(), wide(s).as_ptr(), w!("MSI-ARGB"), MB_ICONERROR);
@@ -53,8 +61,8 @@ fn layout(size: (u32, u32), dpi: f32, p: &Panel) -> Layout {
     Layout::new(size.0 as f32 * 96. / dpi, size.1 as f32 * 96. / dpi, p)
 }
 impl Window {
-    fn new(hwnd: HWND) -> Self {
-        let mut model = Panel::new();
+    fn new(hwnd: HWND, options: Options) -> Self {
+        let mut model = Panel::new(options);
         model.start(Action::Refresh);
         let mut state = Self {
             gfx: None,
@@ -134,7 +142,7 @@ impl Window {
         for attempt in 0..2 {
             let frame = (|| -> windows::core::Result<()> {
                 if self.gfx.is_none() {
-                    self.gfx = Some(Canvas::new(hwnd, self.size, self.dpi)?);
+                    self.gfx = Some(Canvas::new(hwnd, self.size, self.dpi, self.model.lang)?);
                     full = true;
                 }
                 let gfx = self.gfx.as_mut().unwrap();
@@ -154,7 +162,13 @@ impl Window {
                 Err(e) => {
                     self.gfx = None;
                     if attempt == 1 {
-                        self.failed = Some(format!("无法创建或绘制 Direct2D 窗口。{e}"));
+                        self.failed = Some(match self.model.lang {
+                            Language::Chinese => format!("无法创建或绘制 Direct2D 窗口。{e}"),
+                            Language::English => format!(
+                                "Could not create or draw the Direct2D window (HRESULT 0x{:08X}).",
+                                e.code().0 as u32
+                            ),
+                        });
                         unsafe {
                             PostMessageW(hwnd, WM_CLOSE, 0, 0);
                         }
@@ -170,6 +184,7 @@ impl Window {
     fn event(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         // SAFETY: dispatch is synchronous on the owning thread. WM_* values
         // determine the parameter types, and nested events cannot reborrow us.
+        let old_lang = self.model.lang;
         unsafe {
             match msg {
                 WM_PAINT => {
@@ -296,6 +311,10 @@ impl Window {
                 }
                 _ => return None,
             }
+            if self.model.lang != old_lang {
+                SetWindowTextW(hwnd, window_title(self.model.lang).as_ptr());
+                self.model.language_unsaved = self.model.lang.save().is_err();
+            }
             self.update(hwnd);
             Some(0)
         }
@@ -403,7 +422,7 @@ fn icon(instance: HINSTANCE) -> HICON {
     }
 }
 
-pub fn run() -> Result<(), String> {
+pub fn run(options: Options) -> Result<(), String> {
     // SAFETY: everything runs on this UI thread and the class and icon outlive
     // the one window. No borrowed Rust pointers are stored in Win32.
     unsafe {
@@ -421,16 +440,19 @@ pub fn run() -> Result<(), String> {
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
+            return Err(Error::windows(
+                "创建窗口",
+                "Creating the window",
+                std::io::Error::last_os_error(),
+            )
+            .text(options.language)
+            .to_owned());
         }
         let area = workarea();
         let (aw, ah) = (area.right - area.left, area.bottom - area.top);
         let (w, h) = frame(INITIAL.0 as f32, INITIAL.1 as f32, GetDpiForSystem());
         let (w, h) = (w.min(aw), h.min(ah));
-        let title = wide(concat!(
-            "MSI-ARGB  ·  主板灯效  v",
-            env!("CARGO_PKG_VERSION")
-        ));
+        let title = window_title(options.language);
         let hwnd = CreateWindowExW(
             0,
             name,
@@ -446,11 +468,17 @@ pub fn run() -> Result<(), String> {
             null(),
         );
         if hwnd.is_null() {
-            return Err(std::io::Error::last_os_error().to_string());
+            return Err(Error::windows(
+                "创建窗口",
+                "Creating the window",
+                std::io::Error::last_os_error(),
+            )
+            .text(options.language)
+            .to_owned());
         }
         let dark = 1i32;
         DwmSetWindowAttribute(hwnd, 20, (&dark as *const i32).cast(), 4);
-        WINDOW.with(|cell| cell.replace(Some(Window::new(hwnd))));
+        WINDOW.with(|cell| cell.replace(Some(Window::new(hwnd, options))));
         ShowWindow(hwnd, SW_SHOW);
         let mut message = MSG::default();
         loop {

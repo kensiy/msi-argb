@@ -1,5 +1,6 @@
 //! Mystic Light SDK 1.0.0.08 ABI (MSI C++ sample and Developer Guide).
 //! Only the official x64 DLL next to our executable is considered. No PATH or CWD lookup.
+use crate::Error;
 use std::{
     env, io, mem,
     os::windows::ffi::OsStrExt,
@@ -24,30 +25,44 @@ use windows_sys::{
 
 struct Wide(BSTR);
 impl Wide {
-    fn new(text: &str) -> Result<Self, String> {
+    fn new(text: &str) -> Result<Self, Error> {
         let data = text.encode_utf16().collect::<Vec<_>>();
         // SAFETY: SysAllocStringLen copies exactly data.len() UTF-16 units.
         let p = unsafe { SysAllocStringLen(data.as_ptr(), data.len() as u32) };
         if p.is_null() {
-            return Err("SDK 字符串分配失败".into());
+            return Err(Error::new(
+                "SDK 字符串分配失败",
+                "Cannot allocate an SDK string.",
+            ));
         }
         Ok(Self(p))
     }
 
-    fn string(&self) -> Result<String, String> {
+    fn string(&self) -> Result<String, Error> {
         if self.0.is_null() {
             return Ok(String::new());
         }
         // SAFETY: all non-null Wide values own Automation BSTRs.
         let len = unsafe { SysStringLen(self.0) } as usize;
         if len > 1024 {
-            return Err("SDK 返回的名称过长".into());
+            return Err(Error::new(
+                "SDK 返回的名称过长",
+                "The SDK returned an excessively long name.",
+            ));
         }
         let s = unsafe { slice::from_raw_parts(self.0, len) };
         if s.contains(&0) {
-            return Err("SDK 返回的名称包含空字符".into());
+            return Err(Error::new(
+                "SDK 返回的名称包含空字符",
+                "The SDK returned a name with a null character.",
+            ));
         }
-        String::from_utf16(s).map_err(|_| "SDK 返回了无效的 UTF-16 名称".into())
+        String::from_utf16(s).map_err(|_| {
+            Error::new(
+                "SDK 返回了无效的 UTF-16 名称",
+                "The SDK returned an invalid UTF-16 name.",
+            )
+        })
     }
 }
 impl Drop for Wide {
@@ -59,7 +74,7 @@ impl Drop for Wide {
 
 struct Strings(*mut SAFEARRAY);
 impl Strings {
-    fn list(&self) -> Result<Vec<String>, String> {
+    fn list(&self) -> Result<Vec<String>, Error> {
         let mut kind = 0;
         let (mut low, mut high) = (0, 0);
         // SAFETY: SDK outputs are caller-owned Automation arrays. Validate their
@@ -73,13 +88,19 @@ impl Strings {
                 || SafeArrayGetUBound(self.0, 1, &mut high) < 0
                 || !(0..=1024).contains(&(i64::from(high) - i64::from(low) + 1))
             {
-                return Err("SDK 返回了无效的字符串列表".into());
+                return Err(Error::new(
+                    "SDK 返回了无效的字符串列表",
+                    "The SDK returned an invalid string list.",
+                ));
             }
             (low..=high)
                 .map(|i| {
                     let mut copy = Wide(null());
                     if SafeArrayGetElement(self.0, &i, (&raw mut copy.0).cast()) < 0 {
-                        return Err("无法读取 SDK 返回的列表项".into());
+                        return Err(Error::new(
+                            "无法读取 SDK 返回的列表项",
+                            "Cannot read an item in the SDK list.",
+                        ));
                     }
                     copy.string()
                 })
@@ -133,36 +154,52 @@ pub(super) struct Api {
 }
 
 const UNSUPPORTED: i32 = -103;
-fn check(rc: i32, action: &str) -> Result<(), String> {
-    let reason = match rc {
+fn check(rc: i32, (zh, en): (&str, &str)) -> Result<(), Error> {
+    let (reason, detail) = match rc {
         0 => return Ok(()),
-        -2 => "超时，请确认 Mystic Light 正常运行",
-        -3 => "需要安装支持此 SDK 的 MSI Center 和 Mystic Light",
-        -4 => "初始化失败",
-        -101 => "参数无效",
-        -102 => "设备已断开",
-        UNSUPPORTED => "该接口不支持此功能",
-        _ => "调用失败",
+        -2 => (
+            "超时，请确认 Mystic Light 正常运行",
+            "Timed out. Check that Mystic Light is running.",
+        ),
+        -3 => (
+            "需要安装支持此 SDK 的 MSI Center 和 Mystic Light",
+            "Install compatible versions of MSI Center and Mystic Light.",
+        ),
+        -4 => ("初始化失败", "Initialization failed."),
+        -101 => ("参数无效", "Invalid parameter."),
+        -102 => ("设备已断开", "Device disconnected."),
+        UNSUPPORTED => (
+            "该接口不支持此功能",
+            "This header does not support the operation.",
+        ),
+        _ => ("调用失败", "Call failed."),
     };
-    Err(format!("SDK {action}{reason}（{rc}）"))
+    Err(Error::new(
+        format!("SDK {zh}{reason}（{rc}）"),
+        format!("SDK {en} ({rc}) — {detail}"),
+    ))
 }
 
 impl Api {
-    pub(super) fn open() -> Result<Self, String> {
+    pub(super) fn open() -> Result<Self, Error> {
         let path = env::current_exe()
-            .map_err(|e| format!("找不到程序目录，{e}"))?
+            .map_err(|e| Error::windows("查找程序目录", "Finding the application folder", e))?
             .with_file_name("MysticLight_SDK_x64.dll");
         if !path.is_file() {
-            return Err("缺少 MysticLight_SDK_x64.dll，请运行目录下的 install-sdk.ps1".into());
+            return Err(Error::new(
+                "缺少 MysticLight_SDK_x64.dll，请运行目录下的 install-sdk.ps1",
+                "MysticLight_SDK_x64.dll is missing. Run install-sdk.ps1 in the app folder.",
+            ));
         }
         let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: absolute, NUL-terminated path. Dependency lookup stays in System32.
         let raw =
             unsafe { LoadLibraryExW(name.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
         if raw.is_null() {
-            return Err(format!(
-                "无法加载微星 x64 SDK，{}",
-                io::Error::last_os_error()
+            return Err(Error::windows(
+                "加载微星 x64 SDK",
+                "Loading the MSI x64 SDK",
+                io::Error::last_os_error(),
             ));
         }
         let module = Module(raw);
@@ -171,8 +208,13 @@ impl Api {
                 let symbol = concat!("MLAPI_", $name, "\0");
                 // SAFETY: MLAPI exports have the C ABI and signatures in MSI's
                 // MysticLight_Test(C++).cpp. The Module guard outlives every call.
-                let proc = unsafe { GetProcAddress(module.0, symbol.as_ptr()) }
-                    .ok_or_else(|| format!("微星 SDK 缺少 MLAPI_{}", $name))?;
+                let proc =
+                    unsafe { GetProcAddress(module.0, symbol.as_ptr()) }.ok_or_else(|| {
+                        Error::new(
+                            format!("微星 SDK 缺少 MLAPI_{}", $name),
+                            format!("The MSI SDK is missing MLAPI_{}.", $name),
+                        )
+                    })?;
                 unsafe { mem::transmute::<unsafe extern "system" fn() -> isize, $signature>(proc) }
             }};
         }
@@ -195,22 +237,22 @@ impl Api {
             _module: module,
         };
         // SAFETY: all exports have been checked; no other MLAPI call precedes init.
-        check(unsafe { init() }, "初始化")?;
+        check(unsafe { init() }, ("初始化", "initialization"))?;
         api.initialized = true;
         Ok(api)
     }
 
-    pub(super) fn devices(&self) -> Result<(Vec<String>, Vec<String>), String> {
+    pub(super) fn devices(&self) -> Result<(Vec<String>, Vec<String>), Error> {
         let (mut types, mut counts) = (Strings(null_mut()), Strings(null_mut()));
         // SAFETY: fresh writable SAFEARRAY* out parameters, one per output.
         check(
             unsafe { (self.devices)(&mut types.0, &mut counts.0) },
-            "枚举设备",
+            ("枚举设备", "device discovery"),
         )?;
         Ok((types.list()?, counts.list()?))
     }
 
-    pub(super) fn board(&self, name: &str) -> Result<Board<'_>, String> {
+    pub(super) fn board(&self, name: &str) -> Result<Board<'_>, Error> {
         Ok(Board {
             api: self,
             name: Wide::new(name)?,
@@ -231,12 +273,12 @@ pub(super) struct Board<'a> {
     name: Wide,
 }
 impl Board<'_> {
-    pub(super) fn info(&self, index: u32) -> Result<(String, Vec<String>), String> {
+    pub(super) fn info(&self, index: u32) -> Result<(String, Vec<String>), Error> {
         let (mut name, mut styles) = (Wide(null()), Strings(null_mut()));
         // SAFETY: live BSTR and writable out parameters, owned by the guards.
         check(
             unsafe { (self.api.info)(self.name.0, index, &mut name.0, &mut styles.0) },
-            "枚举灯区",
+            ("枚举灯区", "zone discovery"),
         )?;
         let offered = if styles.0.is_null() {
             vec![]
@@ -246,45 +288,48 @@ impl Board<'_> {
         Ok((name.string()?, offered))
     }
 
-    pub(super) fn style(&self, index: u32) -> Result<Option<String>, String> {
+    pub(super) fn style(&self, index: u32) -> Result<Option<String>, Error> {
         let mut style = Wide(null());
         // SAFETY: per the C++ sample and Developer Guide, style is an out BSTR*.
         let rc = unsafe { (self.api.get_style)(self.name.0, index, &mut style.0) };
         if rc == UNSUPPORTED {
             return Ok(None);
         }
-        check(rc, "读取灯效")?;
+        check(rc, ("读取灯效", "effect query"))?;
         style.string().map(Some)
     }
 
-    pub(super) fn color(&self, index: u32) -> Result<Option<[u8; 3]>, String> {
+    pub(super) fn color(&self, index: u32) -> Result<Option<[u8; 3]>, Error> {
         let (mut r, mut g, mut b) = (0, 0, 0);
         // SAFETY: each channel is a distinct writable DWORD.
         let rc = unsafe { (self.api.get_color)(self.name.0, index, &mut r, &mut g, &mut b) };
         if rc == UNSUPPORTED {
             return Ok(None);
         }
-        check(rc, "读取颜色")?;
+        check(rc, ("读取颜色", "color query"))?;
         if r.max(g).max(b) > 255 {
-            return Err("SDK 返回了无效的颜色".into());
+            return Err(Error::new(
+                "SDK 返回了无效的颜色",
+                "The SDK returned an invalid color.",
+            ));
         }
         Ok(Some([r as u8, g as u8, b as u8]))
     }
 
-    pub(super) fn level(&self, index: u32, speed: bool) -> Result<Option<(u32, u32)>, String> {
+    pub(super) fn level(&self, index: u32, speed: bool) -> Result<Option<(u32, u32)>, Error> {
         let (max, current) = if speed {
             (self.api.max_speed, self.api.get_speed)
         } else {
             (self.api.max_bright, self.api.get_bright)
         };
-        let query = |get: GetLevel| -> Result<Option<u32>, String> {
+        let query = |get: GetLevel| -> Result<Option<u32>, Error> {
             let mut value = 0;
             // SAFETY: SDK takes a live BSTR and writes one DWORD.
             let rc = unsafe { get(self.name.0, index, &mut value) };
             if rc == UNSUPPORTED {
                 return Ok(None);
             }
-            check(rc, "读取档位")?;
+            check(rc, ("读取档位", "level query"))?;
             Ok(Some(value))
         };
         let Some(limit) = query(max)?.filter(|n| *n > 0) else {
@@ -294,36 +339,42 @@ impl Board<'_> {
             return Ok(None);
         };
         if level > limit {
-            return Err("SDK 返回了无效的档位".into());
+            return Err(Error::new(
+                "SDK 返回了无效的档位",
+                "The SDK returned an invalid level.",
+            ));
         }
         Ok(Some((level, limit)))
     }
 
-    pub(super) fn set_style(&self, index: u32, style: &str) -> Result<(), String> {
+    pub(super) fn set_style(&self, index: u32, style: &str) -> Result<(), Error> {
         let style = Wide::new(style)?;
         // SAFETY: both BSTRs are owned throughout this synchronous call.
         check(
             unsafe { (self.api.set_style)(self.name.0, index, style.0) },
-            "设置灯效",
+            ("设置灯效", "effect update"),
         )
     }
 
-    pub(super) fn set_color(&self, index: u32, [r, g, b]: [u8; 3]) -> Result<(), String> {
+    pub(super) fn set_color(&self, index: u32, [r, g, b]: [u8; 3]) -> Result<(), Error> {
         // SAFETY: live device BSTR; channel inputs are DWORD values, not pointers.
         check(
             unsafe { (self.api.set_color)(self.name.0, index, r.into(), g.into(), b.into()) },
-            "设置颜色",
+            ("设置颜色", "color update"),
         )
     }
 
-    pub(super) fn set_level(&self, index: u32, speed: bool, level: u32) -> Result<(), String> {
+    pub(super) fn set_level(&self, index: u32, speed: bool, level: u32) -> Result<(), Error> {
         let set = if speed {
             self.api.set_speed
         } else {
             self.api.set_bright
         };
         // SAFETY: live device BSTR; index and level are passed by value.
-        check(unsafe { set(self.name.0, index, level) }, "设置档位")
+        check(
+            unsafe { set(self.name.0, index, level) },
+            ("设置档位", "level update"),
+        )
     }
 }
 

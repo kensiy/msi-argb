@@ -1,5 +1,5 @@
 use crate::panel::Panel;
-use msi_argb::{Effect, Target, Zone};
+use msi_argb::{Effect, Language, Target, Zone};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -46,6 +46,7 @@ pub const EFFECTS: [Effect; 7] = [
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Control {
+    SwitchLanguage,
     Refresh,
     Read(Zone),
     Target(Target),
@@ -108,6 +109,7 @@ impl Layout {
             controls[i] = Some((c, r));
             i += 1
         };
+        add(SwitchLanguage, rect(w - 224., 18., 82., 34.));
         add(Refresh, rect(w - 132., 18., 102., 34.));
         if count > 0 {
             let rows_n = count.div_ceil(columns);
@@ -145,12 +147,18 @@ impl Layout {
                 left += size + 6.;
             }
         }
-        let size = (width - 36.) / 7.;
-        for (i, e) in EFFECTS.into_iter().enumerate() {
-            add(
-                Effect(e),
-                rect(x + i as f32 * (size + 6.), rows[1] + 30., size, 37.),
-            );
+        // Give longer English names space while keeping the same seven actions
+        // in a single row even at the minimum client width.
+        let weights = match p.lang {
+            Language::Chinese => [1.; 7],
+            Language::English => [50., 70., 95., 58., 84., 68., 40.],
+        };
+        let unit = (width - 36.) / weights.iter().sum::<f32>();
+        let mut left = x;
+        for (e, weight) in EFFECTS.into_iter().zip(weights) {
+            let size = unit * weight;
+            add(Effect(e), rect(left, rows[1] + 30., size, 37.));
+            left += size + 6.;
         }
         if colors {
             add(Picker, rect(x, color.y, 48., 36.));

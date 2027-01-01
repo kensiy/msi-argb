@@ -1,13 +1,25 @@
 use crate::{
     fan,
-    graphics::{Align::*, Canvas, Font::*, rgb},
+    graphics::{Align::*, Canvas, Font, Font::*, rgb},
     layout::{Control, Layout, Rect, rect},
     panel::*,
 };
 
+use msi_argb::Language;
 use windows::core::Result;
 
 const MUTED: u32 = 0x758090;
+
+pub fn button_font(c: Control, r: Rect, width: f32, lang: Language) -> Font {
+    if (matches!(c, Control::Target(_)) && r.w < 111.)
+        || (lang == Language::English && matches!(c, Control::Effect(_)) && width < 520.)
+    {
+        Small
+    } else {
+        Body
+    }
+}
+
 const SPECTRUM: [(u32, f32); 7] = [
     (0xff0000, 1.),
     (0xffff00, 1.),
@@ -20,6 +32,8 @@ const SPECTRUM: [(u32, f32); 7] = [
 
 pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
     use Control::*;
+    let lang = p.lang;
+    let en = lang == Language::English;
     let w = l.w;
     let x = l.x;
     let f = l.footer;
@@ -31,34 +45,47 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
     for (i, h) in [14., 25., 32., 18.].into_iter().enumerate() {
         g.fill(rect(26. + 7. * i as f32, 35. - h * 0.5, 4., h), 2., ACCENT);
     }
-    g.text(rect(66., 0., 101., 70.), "主板灯效", Title, Left, TEXT);
+    let model_x = if en { 222. } else { 172. };
     g.text(
-        rect(172., 1., w - 446., 70.),
+        rect(66., 0., model_x - 72., 70.),
+        lang.text("主板灯效", "Board lighting"),
+        Title,
+        Left,
+        TEXT,
+    );
+    g.text(
+        rect(model_x, 1., w - model_x - 361., 70.),
         p.model.split(" (MS-").next().unwrap_or(&p.model),
         Body,
         Left,
         DIM,
     );
     let (status, c) = if p.pending.is_some() {
-        ("通信中", DIM)
+        (lang.text("通信中", "Working…"), DIM)
     } else if p.report.as_ref().is_some_and(|r| r.is_sdk()) {
         ("MSI SDK", ACCENT)
     } else if p.report.is_some() {
-        ("USB 已连接", ACCENT)
+        (lang.text("USB 已连接", "USB connected"), ACCENT)
     } else {
-        ("未连接", WARN)
+        (lang.text("未连接", "Disconnected"), WARN)
     };
-    g.dot(w - 247., 35., 4., c);
-    g.text(rect(w - 235., 0., 100., 70.), status, Body, Left, c);
-    g.text(rect(26., 81., 125., 32.), "接口灯效", Label, Left, TEXT);
+    g.dot(w - 349., 35., 4., c);
+    g.text(rect(w - 337., 0., 108., 70.), status, Body, Left, c);
+    g.text(
+        rect(26., 81., 125., 32.),
+        lang.text("接口灯效", "Headers"),
+        Label,
+        Left,
+        TEXT,
+    );
     let count = p.channels().len();
     if count == 0 {
         g.text(
             rect(15., (f + 70.) / 2. - 35., split - 30., 30.),
             if p.pending.is_some() {
-                "正在识别灯光接口"
+                lang.text("正在识别灯光接口", "Detecting lighting headers…")
             } else {
-                "暂无接口数据"
+                lang.text("暂无接口数据", "No headers detected")
             },
             Label,
             Center,
@@ -66,22 +93,25 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
         );
         g.text(
             rect(15., (f + 70.) / 2. + 2., split - 30., 25.),
-            "读取成功后显示对应的风扇",
+            lang.text(
+                "读取成功后显示对应的风扇",
+                "Fans appear when settings are available.",
+            ),
             Small,
             Center,
             MUTED,
         );
     } else {
         let (source, ink) = if p.power == Some(false) {
-            ("总开关已关", WARN)
+            (lang.text("总开关已关", "Power off"), WARN)
         } else if p.dirty {
-            ("未应用", WARN)
+            (lang.text("未应用", "Preview"), WARN)
         } else {
-            ("设备回读", DIM)
+            (lang.text("设备回读", "From device"), DIM)
         };
         g.text(
             rect(130., 81., split - 156., 32.),
-            &format!("{count} 路  ·  {source}"),
+            &format!("{count}{}  ·  {source}", lang.text(" 路", "")),
             Small,
             Right,
             ink,
@@ -90,7 +120,10 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
     if p.mixed() {
         g.text(
             rect(x + 87., l.rows[0], width - 87., 24.),
-            "各接口设置不同，选择效果后统一应用",
+            lang.text(
+                "各接口设置不同，选择效果后统一应用",
+                "Mixed settings. Select an effect to apply to all.",
+            ),
             Small,
             Left,
             WARN,
@@ -98,15 +131,21 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
     } else if count > 4 {
         g.text(
             rect(x + 87., l.rows[0], width - 87., 24.),
-            "点击左侧风扇可单独设置",
+            lang.text("点击左侧风扇可单独设置", "Select a fan to edit one header."),
             Small,
             Left,
             DIM,
         );
     }
-    for (i, label) in ["控制范围", "灯光效果", "颜色", "亮度", "LED 总开关"]
-        .into_iter()
-        .enumerate()
+    for (i, label) in [
+        lang.text("控制范围", "Target"),
+        lang.text("灯光效果", "Effect"),
+        lang.text("颜色", "Color"),
+        lang.text("亮度", "Brightness"),
+        lang.text("LED 总开关", "LED power"),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let last = i == 4;
         g.text(
@@ -119,12 +158,17 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
     }
     let y = l.rows[2];
     let note = match p.draft.effect {
-        msi_argb::Effect::RainbowWave => "自动光谱",
-        msi_argb::Effect::Off => "当前灯效不使用颜色",
-        _ => "点击色块选色，或输入色值",
+        msi_argb::Effect::RainbowWave => lang.text("自动光谱", "Spectrum"),
+        msi_argb::Effect::Off => {
+            lang.text("当前灯效不使用颜色", "No color needed for this effect.")
+        }
+        _ => lang.text(
+            "点击色块选色，或输入色值",
+            "Pick a color or enter a hex value.",
+        ),
     };
     g.text(
-        rect(x + 44., y + 1., width - 44., 23.),
+        rect(x + 57., y + 1., width - 57., 23.),
         note,
         Small,
         Left,
@@ -136,7 +180,7 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
         g.fill(l.color, 6., BUTTON);
     }
     g.text(
-        rect(x + 45., l.rows[3], 70., 24.),
+        rect(x + if en { 90. } else { 45. }, l.rows[3], 70., 24.),
         &format!("{}%", p.draft.brightness * 10),
         Body,
         Left,
@@ -144,17 +188,33 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
     );
     g.text(
         rect(l.area(Speed(0)).x, l.rows[3], 100., 24.),
-        "速度",
+        lang.text("速度", "Speed"),
         Label,
         Left,
         TEXT,
     );
     g.fill(rect(x, l.rows[4] - 7., width, 1.), 0., LINE);
     let (state, state_color, action) = match p.power {
-        _ if !p.has_power() => ("不可用", MUTED, "总开关"),
-        Some(true) => ("已开启", ACCENT, "关闭总开关"),
-        Some(false) => ("已关闭", WARN, "开启总开关"),
-        None => ("尚未确认", DIM, "查询总开关"),
+        _ if !p.has_power() => (
+            lang.text("不可用", "Unavailable"),
+            MUTED,
+            lang.text("总开关", "LED power"),
+        ),
+        Some(true) => (
+            lang.text("已开启", "On"),
+            ACCENT,
+            lang.text("关闭总开关", "Turn LEDs off"),
+        ),
+        Some(false) => (
+            lang.text("已关闭", "Off"),
+            WARN,
+            lang.text("开启总开关", "Turn LEDs on"),
+        ),
+        None => (
+            lang.text("尚未确认", "Unknown"),
+            DIM,
+            lang.text("查询总开关", "Check power"),
+        ),
     };
     g.text(
         rect(x + 103., l.rows[4] + 13., 105., 24.),
@@ -220,14 +280,22 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
                     Some(s) if s.effect.uses_color() && s.brightness > 0 && !auto => rgb(s.color),
                     _ => LINE,
                 };
-                let effect = info.map_or("未识别", |s| s.effect.label());
+                let effect = info.map_or(lang.text("未识别", "Unknown"), |s| {
+                    if en && vertical && r.w < 100. && s.effect == msi_argb::Effect::RainbowWave {
+                        "Rainbow"
+                    } else {
+                        s.effect.label_in(lang)
+                    }
+                });
                 let details = match info {
-                    _ if dimmed => "已熄灯".to_owned(),
-                    _ if auto => "自动配色".to_owned(),
+                    _ if dimmed => lang.text("已熄灯", "Power off").to_owned(),
+                    _ if auto => lang.text("自动配色", "Auto color").to_owned(),
                     Some(s) if s.effect.uses_color() => msi_argb::color_hex(s.color),
-                    Some(s) if s.effect == msi_argb::Effect::RainbowWave => "自动光谱".to_owned(),
-                    Some(_) => "灯环熄灭".to_owned(),
-                    _ => "无可用色值".to_owned(),
+                    Some(s) if s.effect == msi_argb::Effect::RainbowWave => {
+                        lang.text("自动光谱", "Spectrum").to_owned()
+                    }
+                    Some(_) => lang.text("灯环熄灭", "LEDs off").to_owned(),
+                    _ => lang.text("无可用色值", "No color").to_owned(),
                 };
                 let bg = fan_bg(p, z);
                 g.fill(r, 11., bg);
@@ -243,12 +311,24 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
                     },
                     1.,
                 );
-                let label = if draft {
-                    format!("预览 · {effect}")
+                let state = if draft {
+                    lang.text("预览", "Preview")
                 } else if ch.linked {
-                    format!("同步 · {effect}")
+                    lang.text("同步", "Synced")
                 } else {
+                    ""
+                };
+                // The English effect name can fill the line by itself. Move
+                // its state to the color line when there is room below it.
+                let label = if state.is_empty() || (en && (!vertical || r.w < 165.)) {
                     effect.to_owned()
+                } else {
+                    format!("{state} · {effect}")
+                };
+                let details = if en && !vertical && !state.is_empty() {
+                    format!("{state} · {details}")
+                } else {
+                    details
                 };
                 if vertical {
                     let cy = square.y + square.h + 1.;
@@ -259,7 +339,7 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
                         Center,
                         if chosen { ACCENT } else { TEXT },
                     );
-                    let caption = if r.w > 128.
+                    let caption = if r.w > (if en { 165. } else { 128. })
                         && info.is_some_and(|s| s.effect.uses_color())
                         && !auto
                         && !dimmed
@@ -392,7 +472,11 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
                 );
                 g.text(
                     r,
-                    &format!("应用到 {}", p.target),
+                    &format!(
+                        "{} {}",
+                        lang.text("应用到", "Apply to"),
+                        p.target.label(lang)
+                    ),
                     Action,
                     Center,
                     if active { BASE } else { DIM },
@@ -405,7 +489,7 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
                 g.outline(r, 8., LINE, 1.);
                 g.text(
                     rect(r.x + 14., r.y + 4., 150., 30.),
-                    "调整颜色",
+                    lang.text("调整颜色", "Pick a color"),
                     Body,
                     Left,
                     TEXT,
@@ -431,35 +515,31 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
             }
             _ => {
                 let name = match c {
-                    Refresh => "刷新设备".to_owned(),
+                    SwitchLanguage => lang.text("English", "中文").into(),
+                    Refresh => lang.text("刷新设备", "Refresh").into(),
                     Power => action.into(),
-                    Cycle => "重新点亮".into(),
-                    Target(msi_argb::Target::All) => "全部".into(),
-                    Target(msi_argb::Target::Argb) => "全部 ARGB".into(),
+                    Cycle => lang.text("重新点亮", "Power cycle").into(),
+                    Target(msi_argb::Target::All) => lang.text("全部", "All").into(),
+                    Target(msi_argb::Target::Argb) => lang.text("全部 ARGB", "All ARGB").into(),
                     Target(msi_argb::Target::One(z)) if r.w < 96. && z.argb() => {
                         format!("ARGB {}", z.name().chars().last().unwrap_or(' '))
                     }
-                    Target(t) => t.to_string(),
-                    Effect(e) => e.label().into(),
-                    Speed(i) => ["慢", "中", "快"][i as usize].into(),
-                    ClosePicker => "完成".into(),
+                    Target(t) => t.label(lang).into(),
+                    Effect(e) => e.label_in(lang).into(),
+                    Speed(i) => [
+                        lang.text("慢", "Slow"),
+                        lang.text("中", "Medium"),
+                        lang.text("快", "Fast"),
+                    ][i as usize]
+                        .into(),
+                    ClosePicker => lang.text("完成", "Done").into(),
                     _ => unreachable!(),
                 };
                 g.fill(r, 7., if !active { 0x20252d } else { bg });
                 if active {
                     g.outline(r, 7., border, 1.);
                 }
-                g.text(
-                    r,
-                    &name,
-                    if matches!(c, Target(_)) && r.w < 111. {
-                        Small
-                    } else {
-                        Body
-                    },
-                    Center,
-                    ink,
-                );
+                g.text(r, &name, button_font(c, r, width, lang), Center, ink);
             }
         }
     }
@@ -467,23 +547,53 @@ pub fn panel(g: &Canvas, l: &Layout, p: &Panel) -> Result<()> {
 }
 
 fn footer(g: &Canvas, r: Rect, p: &Panel) {
+    let lang = p.lang;
+    let (message, ink) = p.message();
     let (text, color) = if p.busy_cycle() {
-        ("正在重新点亮，关闭总开关 3 秒后自动开启…", ACCENT)
+        (
+            lang.text(
+                "正在重新点亮，关闭总开关 3 秒后自动开启…",
+                "Cycling LED power. The LEDs will turn back on after 3 seconds…",
+            ),
+            ACCENT,
+        )
     } else if p.pending.is_some() {
-        ("正在与主板通信…", DIM)
+        (
+            lang.text("正在与主板通信…", "Communicating with the motherboard…"),
+            DIM,
+        )
     } else if p.invalid_hex() {
-        ("颜色应为六位十六进制数，如 #4CE4C0", ERROR)
+        (
+            lang.text(
+                "颜色应为六位十六进制数，如 #4CE4C0",
+                "Enter a six-digit hex color, such as #4CE4C0.",
+            ),
+            ERROR,
+        )
     } else {
-        (p.message.0.as_str(), p.message.1)
+        (message.as_ref(), ink)
     };
     // Keep the last operation's result visible while the pointer is on its button.
-    let hint = p.hint().filter(|_| p.pending.is_none() && color != ERROR);
+    let hint = if p.language_unsaved {
+        Some(
+            lang.text(
+                "无法保存语言设置，本次切换仍然有效。",
+                "Could not save the language. This choice is temporary.",
+            )
+            .to_owned(),
+        )
+    } else {
+        p.hint().filter(|_| p.pending.is_none() && color != ERROR)
+    };
     let mut offset = r.y + r.h;
     if p.msi {
         offset -= 21.;
         g.text(
             rect(r.x, offset, r.w, 21.),
-            "LEDKeeper2 正在运行，MSI Center 可能会覆盖灯效。",
+            lang.text(
+                "LEDKeeper2 正在运行，MSI Center 可能会覆盖灯效。",
+                "LEDKeeper2 is running. MSI Center may override these settings.",
+            ),
             Small,
             Left,
             WARN,
@@ -491,7 +601,13 @@ fn footer(g: &Canvas, r: Rect, p: &Panel) {
     }
     if let Some(note) = hint {
         offset -= 23.;
-        g.text(rect(r.x, offset, r.w, 23.), &note, Small, Left, TEXT);
+        g.text(
+            rect(r.x, offset, r.w, 23.),
+            &note,
+            Small,
+            Left,
+            if p.language_unsaved { WARN } else { TEXT },
+        );
     }
     g.text(
         rect(r.x, r.y, r.w, offset - r.y),

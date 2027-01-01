@@ -1,4 +1,12 @@
-use crate::{Effect, Report, Setting, Target, Zone, color_hex, legacy::Legacy};
+use crate::{Effect, Error, Language, Report, Setting, Target, Zone, color_hex, legacy::Legacy};
+
+pub(crate) fn link_label(linked: bool, lang: Language) -> &'static str {
+    if linked {
+        lang.text("同步", "Synced")
+    } else {
+        lang.text("独立", "Independent")
+    }
+}
 
 /// A physical, independently addressable header. No entry for the board-wide
 /// sync group or the virtual "all LEDs" index used by the SDK.
@@ -25,28 +33,31 @@ impl Channel {
         }
     }
     pub fn describe(&self) -> String {
-        let mut out = vec![if self.linked {
-            "同步".to_owned()
-        } else {
-            "独立".to_owned()
-        }];
+        self.describe_in(Language::Chinese)
+    }
+    pub fn describe_in(&self, lang: Language) -> String {
+        let mut out = vec![link_label(self.linked, lang).to_owned()];
         if let Some(s) = self.setting {
-            out.push(s.effect.label().into());
+            out.push(s.effect.label_in(lang).into());
             if s.effect.uses_color() {
                 out.push(if self.auto_color {
-                    "自动配色".into()
+                    lang.text("自动配色", "Auto color").into()
                 } else {
                     color_hex(s.color)
                 });
             }
             if self.brightness && s.effect != Effect::Off {
-                out.push(format!("亮度 {}/10", s.brightness));
+                out.push(format!(
+                    "{} {}/10",
+                    lang.text("亮度", "Brightness"),
+                    s.brightness
+                ));
             }
             if self.speed && s.effect.uses_speed() {
-                out.push(format!("速度 {}", s.speed));
+                out.push(format!("{} {}", lang.text("速度", "Speed"), s.speed));
             }
         } else {
-            out.push("未识别灯效".into());
+            out.push(lang.text("未识别灯效", "Unknown effect").into());
         }
         out.join("  ")
     }
@@ -76,7 +87,7 @@ impl Frame {
             Self::Modern(r) => r.channels(),
         }
     }
-    fn preview(&self, t: Target, s: Setting) -> Result<Self, String> {
+    fn preview(&self, t: Target, s: Setting) -> Result<Self, Error> {
         Ok(match self {
             Self::Standard(r) => Self::Standard(r.preview(t, s)?),
             Self::Dual(r) => Self::Dual(Box::new(r.preview(t, s)?)),
@@ -123,13 +134,19 @@ impl Snapshot {
     pub fn from_report(model: &str, report: Report) -> Self {
         Self::native(model, Frame::Standard(report), true)
     }
-    pub fn from_channels(model: &str, mut channels: Vec<Channel>) -> Result<Self, String> {
+    pub fn from_channels(model: &str, mut channels: Vec<Channel>) -> Result<Self, Error> {
         channels.sort_by_key(|c| c.zone);
         if channels.is_empty() {
-            return Err("未识别到可控制的主板灯光接口".into());
+            return Err(Error::new(
+                "未识别到可控制的主板灯光接口",
+                "No controllable motherboard lighting headers were detected.",
+            ));
         }
         if channels.windows(2).any(|c| c[0].zone == c[1].zone) {
-            return Err("灯光接口名称重复，无法确认对应关系".into());
+            return Err(Error::new(
+                "灯光接口名称重复，无法确认对应关系",
+                "Duplicate lighting header names. Cannot identify individual headers.",
+            ));
         }
         Ok(Self {
             model: model.to_owned(),
@@ -177,15 +194,19 @@ impl Snapshot {
                     Target::Argb => true,
                 })
     }
-    pub fn preview(&self, t: Target, s: Setting) -> Result<Self, String> {
+    pub fn preview(&self, t: Target, s: Setting) -> Result<Self, Error> {
         s.validate(t)?;
         if !self.contains(t) {
-            return Err(format!("主板没有可控制的 {t}"));
+            return Err(Error::missing_header(t));
         }
         if !self.supports(t, s.effect) {
-            return Err(format!(
-                "{t} 暂不支持{}，请检查接口或退出逐灯控制",
-                s.effect.label()
+            return Err(Error::new(
+                format!("{t} 暂不支持{}，请检查接口或退出逐灯控制", s.effect.label()),
+                format!(
+                    "{} is unavailable for {}. Check the header or exit per-LED mode.",
+                    s.effect.label_in(Language::English),
+                    t.label(Language::English)
+                ),
             ));
         }
         if let Some(frame) = &self.frame {

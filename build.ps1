@@ -17,7 +17,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 
     New-Item -ItemType Directory -Path dist -Force | Out-Null
-    Copy-Item -LiteralPath 'target\release\msi-argb.exe','target\release\msi-argb-gui.exe','README.md','preview.png','install-sdk.ps1','LICENSE' -Destination 'dist' -Force
+    $files = @(
+        'target\release\msi-argb.exe', 'target\release\msi-argb-gui.exe',
+        'README.md', 'README.en.md', 'preview.png', 'preview.en.png',
+        'install-sdk.ps1', 'LICENSE'
+    )
+    Copy-Item -LiteralPath $files -Destination 'dist' -Force
     # Derive the published compatibility list from the shipped binary.
     $catalog = & '.\dist\msi-argb.exe' models
     if ($LASTEXITCODE -ne 0 -or -not $catalog) { throw 'Model catalog failed' }

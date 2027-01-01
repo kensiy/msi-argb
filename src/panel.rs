@@ -3,9 +3,10 @@ use crate::{
     layout::{Control, Layout},
 };
 use msi_argb::{
-    Channel, Device, Effect, Setting, Snapshot, Target, Zone, color_hex, msi_running, parse_color,
+    Channel, Device, Effect, Error, Language, Options, Setting, Snapshot, Target, Zone, color_hex,
+    msi_running, parse_color,
 };
-use std::{sync::mpsc, time::Instant};
+use std::{borrow::Cow, sync::mpsc, time::Instant};
 
 pub const BASE: u32 = 0x101318;
 pub const PANEL: u32 = 0x171b21;
@@ -36,8 +37,8 @@ impl Outcome {
     }
 }
 impl Action {
-    fn run(self) -> Result<Outcome, String> {
-        let device = Device::open()?;
+    fn run(self, sdk: bool) -> Result<Outcome, Error> {
+        let device = Device::open_with_sdk(sdk)?;
         match self {
             Self::Refresh => {
                 let report = device.read()?;
@@ -68,11 +69,29 @@ impl Action {
 
 pub struct Pending {
     action: Action,
-    rx: mpsc::Receiver<Result<Outcome, String>>,
+    rx: mpsc::Receiver<Result<Outcome, Error>>,
+}
+
+// Store what happened, not already-rendered copy. This also covers an error
+// received on the worker thread before a language switch.
+enum Feedback {
+    Idle,
+    Ready,
+    Loaded(Target),
+    Applied(Target, Effect),
+    Mixed,
+    Preview,
+    Power(bool),
+    Cycled,
+    Refreshed,
+    Failure(Error),
 }
 
 pub struct Panel {
-    execute: fn(Action) -> Result<Outcome, String>,
+    execute: fn(Action, bool) -> Result<Outcome, Error>,
+    sdk: bool,
+    pub lang: Language,
+    pub language_unsaved: bool,
     pub report: Option<Snapshot>,
     pub dirty: bool,
     pub clock: f64,
@@ -80,11 +99,11 @@ pub struct Panel {
     pub power: Option<bool>,
     pub msi: bool,
     pub pending: Option<Pending>,
-    pub message: (String, u32),
+    feedback: Feedback,
     pub target: Target,
     pub draft: Setting,
     pub hex: String,
-    observer: Option<mpsc::Receiver<Result<Snapshot, String>>>,
+    observer: Option<mpsc::Receiver<Result<Snapshot, Error>>>,
     last_observed: Instant,
     pub rotor_degrees: f32,
     pub hover: Option<Control>,
@@ -110,10 +129,13 @@ impl Drop for Panel {
 }
 
 impl Panel {
-    pub fn new() -> Self {
+    pub fn new(options: Options) -> Self {
         let color = [0x4c, 0xe4, 0xc0];
         Self {
             execute: Action::run,
+            sdk: options.sdk,
+            lang: options.language,
+            language_unsaved: false,
             report: None,
             dirty: false,
             clock: 0.,
@@ -121,7 +143,7 @@ impl Panel {
             power: None,
             msi: false,
             pending: None,
-            message: (String::new(), DIM),
+            feedback: Feedback::Idle,
             target: Target::Argb,
             draft: Setting {
                 effect: Effect::RainbowWave,
@@ -155,9 +177,10 @@ impl Panel {
         let (tx, rx) = mpsc::channel();
 
         let execute = self.execute;
+        let sdk = self.sdk;
         self.pending = Some(Pending { action, rx });
         std::thread::spawn(move || {
-            let _ = tx.send(execute(action));
+            let _ = tx.send(execute(action, sdk));
         });
     }
 
@@ -166,11 +189,14 @@ impl Panel {
         let result = match pending.rx.try_recv() {
             Ok(r) => r,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("设备任务意外终止，请刷新".into()),
+            Err(mpsc::TryRecvError::Disconnected) => Err(Error::new(
+                "设备任务意外终止，请刷新",
+                "The device task stopped unexpectedly. Refresh the device.",
+            )),
         };
         let action = pending.action;
         self.pending = None;
-        self.message = match result {
+        self.feedback = match result {
             Ok(Outcome::Settings(report, power)) => {
                 let report = *report;
                 self.model.clone_from(&report.model);
@@ -198,22 +224,18 @@ impl Panel {
                     if power.is_some() {
                         self.power = power;
                     }
-                    (format!("{target} · {}设置已回读", s.effect.label()), ACCENT)
+                    Feedback::Applied(target, s.effect)
                 } else if matches!(action, Action::Cycle) {
                     self.power = power;
-                    ("总开关已先关后开，分区配置未变".into(), ACCENT)
+                    Feedback::Cycled
                 } else {
                     self.power = power;
-                    ("已读取各接口设置，点击风扇可单独调色".into(), DIM)
+                    Feedback::Ready
                 }
             }
             Ok(Outcome::Power(on)) => {
                 self.power = Some(on);
-                if on {
-                    ("LED 总开关已开启".into(), ACCENT)
-                } else {
-                    ("LED 总开关已关闭，分区灯效不会点亮".into(), WARN)
-                }
+                Feedback::Power(on)
             }
             Err(e) => {
                 if matches!(action, Action::Power(_)) {
@@ -228,7 +250,7 @@ impl Panel {
                     self.picker = false;
                     self.dirty = false;
                 }
-                (e, ERROR)
+                Feedback::Failure(e)
             }
         };
     }
@@ -280,7 +302,7 @@ impl Panel {
         self.report = Some(r);
         if !self.dirty {
             self.select_target(self.target);
-            self.message = ("检测到设备设置变化，已更新各接口灯效".into(), DIM);
+            self.feedback = Feedback::Refreshed;
         }
         true
     }
@@ -393,6 +415,7 @@ impl Panel {
         let ready = self.pending.is_none() && self.report.is_some();
         match c {
             Control::Popup | Control::Message => false,
+            Control::SwitchLanguage => true,
             Control::Refresh => self.pending.is_none(),
             Control::Power => ready && self.has_power(),
             Control::Cycle => ready && self.has_power() && self.power.is_some(),
@@ -428,11 +451,7 @@ impl Panel {
     pub fn edited(&mut self) {
         if self.report.is_some() {
             self.dirty = true;
-            self.message = if self.power == Some(false) {
-                ("LED 总开关已关闭，开启后才能看到灯效".into(), WARN)
-            } else {
-                ("正在预览，修改尚未应用到设备".into(), DIM)
-            };
+            self.feedback = Feedback::Preview;
         }
     }
     pub fn activate(&mut self, c: Control) {
@@ -440,24 +459,22 @@ impl Panel {
             return;
         }
         match c {
+            Control::SwitchLanguage => self.lang = self.lang.other(),
             Control::Refresh => self.start(Action::Refresh),
             Control::Power => self.start(Action::Power(self.power.map(|v| !v))),
             Control::Cycle => self.start(Action::Cycle),
             Control::Apply => self.start(Action::Apply(self.target, self.draft)),
             Control::Read(z) | Control::Target(Target::One(z)) => {
                 self.select_target(Target::One(z));
-                self.message = (format!("{z} · 已载入设备回读设置"), DIM);
+                self.feedback = Feedback::Loaded(self.target);
             }
             Control::Target(t) => {
                 self.select_target(t);
-                self.message = (
-                    if self.mixed() {
-                        "各接口灯效不同，选择灯效后可统一应用".into()
-                    } else {
-                        format!("{t} · 已载入设备回读设置")
-                    },
-                    DIM,
-                );
+                self.feedback = if self.mixed() {
+                    Feedback::Mixed
+                } else {
+                    Feedback::Loaded(t)
+                };
             }
             Control::Effect(e) => {
                 if e != self.draft.effect || !self.dirty {
@@ -547,33 +564,136 @@ impl Panel {
             _ => (),
         }
     }
+    pub fn message(&self) -> (Cow<'_, str>, u32) {
+        let lang = self.lang;
+        let (text, ink) = match &self.feedback {
+            Feedback::Idle => ("", DIM),
+            Feedback::Ready => (
+                lang.text(
+                    "已读取各接口设置，点击风扇可单独调色",
+                    "Settings loaded. Select a fan to edit its header.",
+                ),
+                DIM,
+            ),
+            Feedback::Cycled => (
+                lang.text(
+                    "总开关已先关后开，分区配置未变",
+                    "LED power cycled. Header settings are unchanged.",
+                ),
+                ACCENT,
+            ),
+            Feedback::Power(true) => (lang.text("LED 总开关已开启", "LED power is on."), ACCENT),
+            Feedback::Power(false) => (
+                lang.text(
+                    "LED 总开关已关闭，分区灯效不会点亮",
+                    "LED power is off. All headers will stay dark.",
+                ),
+                WARN,
+            ),
+            Feedback::Refreshed => (
+                lang.text(
+                    "检测到设备设置变化，已更新各接口灯效",
+                    "Device settings changed. Header previews updated.",
+                ),
+                DIM,
+            ),
+            Feedback::Mixed => (
+                lang.text(
+                    "各接口灯效不同，选择灯效后可统一应用",
+                    "Mixed settings. Choose an effect for the selected headers.",
+                ),
+                DIM,
+            ),
+            Feedback::Preview if self.power == Some(false) => (
+                lang.text(
+                    "LED 总开关已关闭，开启后才能看到灯效",
+                    "Turn on LED power to see the effect on your device.",
+                ),
+                WARN,
+            ),
+            Feedback::Preview => (
+                lang.text(
+                    "正在预览，修改尚未应用到设备",
+                    "Preview only. Changes have not been applied.",
+                ),
+                DIM,
+            ),
+            Feedback::Loaded(target) => {
+                let text = match lang {
+                    Language::Chinese => format!("{target} · 已载入设备回读设置"),
+                    Language::English => {
+                        format!("Device settings loaded for {}.", target.label(lang))
+                    }
+                };
+                return (text.into(), DIM);
+            }
+            Feedback::Applied(target, effect) => {
+                let effect = effect.label_in(lang);
+                let text = match lang {
+                    Language::Chinese => format!("{target} · {effect}设置已回读"),
+                    Language::English => format!("{effect} verified on {}.", target.label(lang)),
+                };
+                return (text.into(), ACCENT);
+            }
+            Feedback::Failure(e) => (e.text(lang), ERROR),
+        };
+        (Cow::Borrowed(text), ink)
+    }
+
     pub fn hint(&self) -> Option<String> {
+        let lang = self.lang;
         let c = if self.keyboard {
             self.focus
         } else {
             self.hover
         }?;
         let msg = match c {
+            Control::SwitchLanguage => lang.text(
+                "切换为英文并记住选择",
+                "Switch to Chinese and remember this preference.",
+            ),
             Control::Read(z) | Control::Target(Target::One(z)) => {
-                return self
-                    .report
-                    .as_ref()?
-                    .channel(z)
-                    .map(|c| format!("{z}   设备回读 · {}", c.describe()));
+                return self.report.as_ref()?.channel(z).map(|c| {
+                    format!(
+                        "{z}   {} · {}",
+                        lang.text("设备回读", "Device"),
+                        c.describe_in(lang)
+                    )
+                });
             }
-            Control::Target(Target::All) => "统一设置当前主板的所有可控灯光接口",
-            Control::Target(Target::Argb) => "统一设置 ARGB，保留其余接口的灯效",
-            Control::Effect(Effect::RainbowWave) if !self.enabled(c) => {
-                "彩虹波需要选择 ARGB 或全部接口"
-            }
-            Control::Picker => "打开调色板，拖动选色可实时预览",
+            Control::Target(Target::All) => lang.text(
+                "统一设置当前主板的所有可控灯光接口",
+                "Apply the same settings to all controllable headers.",
+            ),
+            Control::Target(Target::Argb) => lang.text(
+                "统一设置 ARGB，保留其余接口的灯效",
+                "Edit all ARGB headers together. Other headers stay unchanged.",
+            ),
+            Control::Effect(Effect::RainbowWave) if !self.enabled(c) => lang.text(
+                "彩虹波需要选择 ARGB 或全部接口",
+                "Select an ARGB header or a compatible group for Rainbow Wave.",
+            ),
+            Control::Picker => lang.text(
+                "打开调色板，拖动选色可实时预览",
+                "Open the color picker and drag to preview a color.",
+            ),
             Control::Preset(rgb) => return Some(format!("#{rgb:06X}")),
-            Control::Power | Control::Cycle if !self.has_power() => {
-                "此控制器未开放总开关，可选择全部接口再应用关闭"
-            }
-            Control::Cycle => "关闭所有灯光 3 秒再开启，保留各接口原有灯效",
-            Control::Power => "立即操作总开关，独立于应用灯效",
-            Control::Apply => "仅写入所选灯效，保持 LED 总开关状态",
+            Control::Power | Control::Cycle if !self.has_power() => lang.text(
+                "此控制器未开放总开关，可选择全部接口再应用关闭",
+                "Power control is unavailable. Select all headers and apply Off.",
+            ),
+            Control::Cycle => lang.text(
+                "关闭所有灯光 3 秒再开启，保留各接口原有灯效",
+                "Switch all LEDs off for 3 seconds, then back on. Header settings are preserved.",
+            ),
+            Control::Power => lang.text(
+                "立即操作总开关，独立于应用灯效",
+                "Control LED power immediately without applying the preview.",
+            ),
+            Control::Apply => lang.text(
+                "仅写入所选灯效，保持 LED 总开关状态",
+                "Apply to the selected headers without changing LED power.",
+            ),
             _ => return None,
         };
         Some(msg.to_owned())
@@ -594,8 +714,11 @@ mod tests {
         Snapshot::from_report("test", msi_argb::Report::decode(&data).unwrap())
     }
     fn simulated() -> Panel {
-        let mut p = Panel::new();
-        p.execute = |action| match action {
+        let mut p = Panel::new(Options {
+            language: Language::Chinese,
+            sdk: false,
+        });
+        p.execute = |action, _| match action {
             Action::Refresh => Ok(Outcome::settings(snapshot(), Some(true))),
             Action::Apply(target, s) => Ok(Outcome::settings(snapshot().preview(target, s)?, None)),
             Action::Power(change) => Ok(Outcome::Power(change.unwrap_or(true))),
@@ -624,43 +747,140 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_focus_survives_repeated_pointer_notifications() {
+        let mut p = simulated();
+        let layout = Layout::new(MIN_W, MIN_H, &p);
+        let r = layout.area(Control::Refresh);
+        p.mouse_move(&layout, r.cx(), r.cy());
+        p.focus = layout.tab(&p, false);
+        p.keyboard = true;
+        assert_eq!(p.focus, Some(Control::SwitchLanguage));
+        assert!(!p.mouse_move(&layout, r.cx(), r.cy()));
+        assert!(p.keyboard);
+        assert!(p.hint().unwrap().contains("英文"));
+        let r = layout.area(Control::SwitchLanguage);
+        assert!(p.mouse_move(&layout, r.cx(), r.cy()));
+        assert!(!p.keyboard);
+    }
+
+    #[test]
+    fn switching_languages_preserves_the_preview_and_rotor() {
+        let mut p = simulated();
+        click(&mut p, Control::Read(Zone::Jrainbow1));
+        click(&mut p, Control::Effect(Effect::Breathing));
+        click(&mut p, Control::Preset(0x40beff));
+        click(&mut p, Control::Speed(2));
+        p.advance(0.08);
+        let original = (p.target, p.draft, p.hex.clone(), p.report.clone(), p.power);
+        let angle = p.rotor_degrees;
+        let clock = p.clock;
+        click(&mut p, Control::SwitchLanguage);
+        assert_eq!(p.lang, Language::English);
+        assert!(p.message().0.contains("Preview only"));
+        assert_eq!((p.rotor_degrees, p.clock), (angle, clock));
+        p.advance(0.03);
+        assert!(p.rotor_degrees > angle && p.clock > clock);
+        click(&mut p, Control::SwitchLanguage);
+        assert_eq!(p.lang, Language::Chinese);
+        assert!(p.message().0.contains("正在预览"));
+        assert_eq!(
+            original,
+            (p.target, p.draft, p.hex.clone(), p.report.clone(), p.power)
+        );
+        assert!(p.dirty && p.pending.is_none());
+        click(&mut p, Control::Hex);
+        p.edit("BAD");
+        click(&mut p, Control::SwitchLanguage);
+        assert_eq!(p.hex, "BAD");
+        assert!(!p.enabled(Control::Apply));
+    }
+
+    #[test]
+    fn language_can_change_while_busy_and_after_a_device_failure() {
+        let mut p = simulated();
+        p.report = None;
+        let (tx, rx) = mpsc::channel();
+        p.pending = Some(Pending {
+            action: Action::Refresh,
+            rx,
+        });
+        assert!(p.enabled(Control::SwitchLanguage));
+        assert!(!p.enabled(Control::Refresh));
+        let layout = Layout::new(MIN_W, MIN_H, &p);
+        assert_eq!(layout.tab(&p, false), Some(Control::SwitchLanguage));
+        click(&mut p, Control::SwitchLanguage);
+        tx.send(Err(Error::new("主板未连接", "Board disconnected.")))
+            .ok()
+            .unwrap();
+        complete(&mut p);
+        assert_eq!(p.message(), (Cow::Borrowed("Board disconnected."), ERROR));
+        assert!(p.report.is_none());
+        click(&mut p, Control::SwitchLanguage);
+        assert_eq!(p.message(), (Cow::Borrowed("主板未连接"), ERROR));
+        assert!(p.pending.is_none());
+    }
+
+    #[test]
+    fn results_and_hints_follow_the_selected_language() {
+        let mut p = simulated();
+        click(&mut p, Control::Target(Target::Argb));
+        click(&mut p, Control::Effect(Effect::RainbowWave));
+        click(&mut p, Control::Apply);
+        click(&mut p, Control::SwitchLanguage);
+        complete(&mut p);
+        assert_eq!(p.message().0, "Rainbow Wave verified on all ARGB headers.");
+        p.hover = Some(Control::Read(Zone::Jrainbow1));
+        let hint = p.hint().unwrap();
+        assert!(hint.contains("JRAINBOW1") && hint.contains("Rainbow Wave"));
+        assert!(hint.contains("Brightness") && hint.contains("Speed"));
+        p.activate(Control::SwitchLanguage);
+        assert!(p.message().0.contains("彩虹波"));
+        assert!(p.hint().unwrap().contains("设备回读"));
+        assert!(p.pending.is_none());
+    }
+
+    #[test]
     fn panel_controls_remain_reachable_at_every_size() {
         for (w, h) in [(MIN_W, MIN_H), (956., 666.), (1920., 1080.), (880., 1200.)] {
-            for count in 1..=Zone::ALL.len() {
-                let mut p = simulated();
-                p.report = Some(
-                    Snapshot::from_channels(
-                        "test",
-                        Zone::ALL[..count]
-                            .iter()
-                            .map(|&z| Channel::new(z, None, false))
-                            .collect(),
-                    )
-                    .unwrap(),
-                );
-                p.target = Target::One(Zone::Jrainbow1);
-                p.draft.effect = Effect::Static;
-                let l = Layout::new(w, h, &p);
-                assert_eq!(
-                    l.controls
-                        .iter()
-                        .flatten()
-                        .filter(|(c, _)| matches!(c, Control::Read(_)))
-                        .count(),
-                    count
-                );
-                for &(control, r) in l.controls.iter().flatten() {
-                    assert!(
-                        r.x >= 0. && r.y >= 0. && r.right() <= w && r.y + r.h <= h,
-                        "{r:?} {control:?}"
+            for lang in [Language::English, Language::Chinese] {
+                for count in 1..=Zone::ALL.len() {
+                    let mut p = simulated();
+                    p.lang = lang;
+                    p.report = Some(
+                        Snapshot::from_channels(
+                            "test",
+                            Zone::ALL[..count]
+                                .iter()
+                                .map(|&z| Channel::new(z, None, false))
+                                .collect(),
+                        )
+                        .unwrap(),
                     );
-                    assert_eq!(l.hit(r.cx(), r.cy()), Some(control));
-                    if let Control::Read(_) = control {
-                        let (square, _) = l.fan(r);
+                    p.target = Target::One(Zone::Jrainbow1);
+                    p.draft.effect = Effect::Static;
+                    let l = Layout::new(w, h, &p);
+                    assert_eq!(
+                        l.controls
+                            .iter()
+                            .flatten()
+                            .filter(|(c, _)| matches!(c, Control::Read(_)))
+                            .count(),
+                        count
+                    );
+                    for &(control, r) in l.controls.iter().flatten() {
                         assert!(
-                            r.has(square.x, square.y) && r.has(square.right(), square.y + square.h),
-                            "{r:?} {square:?}"
+                            r.x >= 0. && r.y >= 0. && r.right() <= w && r.y + r.h <= h,
+                            "{r:?} {control:?}"
                         );
+                        assert_eq!(l.hit(r.cx(), r.cy()), Some(control));
+                        if let Control::Read(_) = control {
+                            let (square, _) = l.fan(r);
+                            assert!(
+                                r.has(square.x, square.y)
+                                    && r.has(square.right(), square.y + square.h),
+                                "{r:?} {square:?}"
+                            );
+                        }
                     }
                 }
             }

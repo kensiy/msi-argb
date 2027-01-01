@@ -3,7 +3,7 @@
 //! Never call SetLed* on index 0, the all-device entry, or an inferred index.
 mod ffi;
 
-use crate::{Effect, Setting, Target, Zone};
+use crate::{Effect, Error, Setting, Target, Zone};
 use ffi::{Api, Board};
 use std::{thread, time::Duration};
 
@@ -18,9 +18,12 @@ pub(crate) struct SdkZone {
     pub speed: bool,
 }
 
-fn select_board(types: &[String], counts: &[String]) -> Result<(String, u32), String> {
+fn select_board(types: &[String], counts: &[String]) -> Result<(String, u32), Error> {
     if types.len() != counts.len() {
-        return Err("SDK 设备和灯区数量不匹配".into());
+        return Err(Error::new(
+            "SDK 设备和灯区数量不匹配",
+            "SDK device and lighting zone counts do not match.",
+        ));
     }
     let mut matches = types.iter().zip(counts).filter(|(t, _)| {
         matches!(
@@ -28,16 +31,25 @@ fn select_board(types: &[String], counts: &[String]) -> Result<(String, u32), St
             "MSI_MB" | "MB" | "MOTHERBOARD" | "MSI_MOTHERBOARD"
         )
     });
-    let (name, n) = matches.next().ok_or("SDK 未识别到微星主板")?;
+    let (name, n) = matches.next().ok_or(Error::new(
+        "SDK 未识别到微星主板",
+        "The SDK did not detect an MSI motherboard.",
+    ))?;
     if matches.next().is_some() {
-        return Err("SDK 检测到多个主板设备，无法安全选择".into());
+        return Err(Error::new(
+            "SDK 检测到多个主板设备，无法安全选择",
+            "The SDK found multiple motherboards. Cannot safely choose one.",
+        ));
     }
     let count = n
         .trim()
         .parse::<u32>()
         .ok()
         .filter(|&n| n <= 256)
-        .ok_or("SDK 返回的主板灯区数量无效")?;
+        .ok_or(Error::new(
+            "SDK 返回的主板灯区数量无效",
+            "The SDK returned an invalid zone count.",
+        ))?;
     Ok((name.clone(), count))
 }
 
@@ -72,8 +84,8 @@ struct Header {
 
 fn headers(
     count: u32,
-    mut info: impl FnMut(u32) -> Result<(String, Vec<String>), String>,
-) -> Result<Vec<Header>, String> {
+    mut info: impl FnMut(u32) -> Result<(String, Vec<String>), Error>,
+) -> Result<Vec<Header>, Error> {
     let mut list = Vec::<Header>::new();
     for index in 1..count {
         let (name, styles) = info(index)?;
@@ -81,7 +93,10 @@ fn headers(
             continue;
         };
         if list.iter().any(|h| h.zone == zone) {
-            return Err(format!("SDK 重复列出 {zone}，无法确认接口"));
+            return Err(Error::new(
+                format!("SDK 重复列出 {zone}，无法确认接口"),
+                format!("The SDK listed {zone} more than once. Cannot identify the header."),
+            ));
         }
         list.push(Header {
             index,
@@ -90,7 +105,10 @@ fn headers(
         });
     }
     if list.is_empty() {
-        return Err("SDK 没有提供可单独识别的主板灯光接口".into());
+        return Err(Error::new(
+            "SDK 没有提供可单独识别的主板灯光接口",
+            "The SDK exposed no individually identifiable motherboard headers.",
+        ));
     }
     Ok(list)
 }
@@ -106,7 +124,7 @@ impl Header {
             .map(String::as_str)
     }
 
-    fn read(&self, board: &Board<'_>) -> Result<SdkZone, String> {
+    fn read(&self, board: &Board<'_>) -> Result<SdkZone, Error> {
         let i = self.index;
         let current = board.style(i)?;
         let brightness = board.level(i, false)?;
@@ -140,12 +158,15 @@ impl Header {
         })
     }
 
-    fn write(&self, board: &Board<'_>, style: &str, s: Setting) -> Result<Expected, String> {
+    fn write(&self, board: &Board<'_>, style: &str, s: Setting) -> Result<Expected, Error> {
         // Re-check the name directly before writing. The SDK does not guarantee a
         // stable index across a device hotplug or a change of the sync mode.
         let (name, styles) = board.info(self.index)?;
         if Zone::parse(&name) != Some(self.zone) || !styles.iter().any(|x| x == style) {
-            return Err("SDK 灯区或可用灯效已变化".into());
+            return Err(Error::new(
+                "SDK 灯区或可用灯效已变化",
+                "SDK zones or available effects have changed.",
+            ));
         }
         let i = self.index;
         board.set_style(i, style)?;
@@ -181,17 +202,30 @@ impl Header {
     }
 }
 
-fn plan(headers: &[Header], target: Target, s: Setting) -> Result<Vec<(&Header, &str)>, String> {
+fn plan(headers: &[Header], target: Target, s: Setting) -> Result<Vec<(&Header, &str)>, Error> {
     s.validate(target)?;
     let mut plan = vec![];
     for h in headers.iter().filter(|h| target.contains(h.zone)) {
-        let style = h
-            .style_for(s.effect)
-            .ok_or_else(|| format!("SDK 未提供 {} 的{}灯效", h.zone, s.effect.label()))?;
+        let style = h.style_for(s.effect).ok_or_else(|| {
+            Error::new(
+                format!("SDK 未提供 {} 的{}灯效", h.zone, s.effect.label()),
+                format!(
+                    "The SDK does not offer {} on {}.",
+                    s.effect.label_in(crate::Language::English),
+                    h.zone
+                ),
+            )
+        })?;
         plan.push((h, style));
     }
     if plan.is_empty() {
-        return Err(format!("SDK 未找到可控制的 {target}"));
+        return Err(Error::new(
+            format!("SDK 未找到可控制的 {target}"),
+            format!(
+                "The SDK found no controllable header for {}.",
+                target.label(crate::Language::English)
+            ),
+        ));
     }
     Ok(plan)
 }
@@ -220,11 +254,11 @@ impl Expected {
 }
 
 impl Sdk {
-    pub fn open() -> Result<Self, String> {
+    pub fn open() -> Result<Self, Error> {
         Api::open().map(Self)
     }
 
-    fn enumerate(&self) -> Result<(Board<'_>, Vec<Header>), String> {
+    fn enumerate(&self) -> Result<(Board<'_>, Vec<Header>), Error> {
         let (types, counts) = self.0.devices()?;
         let (name, count) = select_board(&types, &counts)?;
         let board = self.0.board(&name)?;
@@ -232,39 +266,49 @@ impl Sdk {
         Ok((board, ports))
     }
 
-    pub fn read(&self) -> Result<Vec<SdkZone>, String> {
+    pub fn read(&self) -> Result<Vec<SdkZone>, Error> {
         let (board, ports) = self.enumerate()?;
         ports
             .iter()
-            .map(|h| h.read(&board).map_err(|e| format!("{} {e}", h.zone)))
+            .map(|h| {
+                h.read(&board)
+                    .map_err(|e| e.context(&format!("{} ", h.zone), h.zone.name()))
+            })
             .collect()
     }
 
-    pub fn apply(&self, target: Target, s: Setting) -> Result<Vec<SdkZone>, String> {
+    pub fn apply(&self, target: Target, s: Setting) -> Result<Vec<SdkZone>, Error> {
         let (board, ports) = self.enumerate()?;
         // Validate the whole group before the first write. MLAPI has no atomic
         // multi-header update, and its global sync also affects unrelated LEDs.
         let todo = plan(&ports, target, s)?;
         let mut expected = Vec::with_capacity(todo.len());
         for (h, style) in todo {
-            expected.push(
-                h.write(&board, style, s).map_err(|msg| {
-                    format!("{} 设置未完成，可能已部分生效，请刷新。{msg}", h.zone)
-                })?,
-            );
+            expected.push(h.write(&board, style, s).map_err(|msg| {
+                msg.context(
+                    &format!("{} 设置未完成，可能已部分生效，请刷新。", h.zone),
+                    &format!("{} may be partially updated. Refresh the device.", h.zone),
+                )
+            })?);
         }
         // Some SDK versions publish cached state after a short delay. Only retry
         // the read, never the write. Match by physical name, not Vec position.
         for delay in [80, 160, 320] {
             thread::sleep(Duration::from_millis(delay));
-            let actual = self
-                .read()
-                .map_err(|msg| format!("已发送，SDK 回读失败。{msg}"))?;
+            let actual = self.read().map_err(|msg| {
+                msg.context(
+                    "已发送，SDK 回读失败。",
+                    "Settings sent, but SDK readback failed.",
+                )
+            })?;
             if expected.iter().all(|e| e.matches(&actual)) {
                 return Ok(actual);
             }
         }
-        Err("已发送，SDK 回读与目标不符，请刷新并检查其他灯控软件".into())
+        Err(Error::new(
+            "已发送，SDK 回读与目标不符，请刷新并检查其他灯控软件",
+            "Settings sent, but the SDK returned different values. Refresh and check other lighting apps.",
+        ))
     }
 }
 

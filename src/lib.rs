@@ -1,5 +1,6 @@
 mod channel;
 mod dual;
+mod language;
 mod legacy;
 mod modern;
 mod modern_models;
@@ -8,6 +9,7 @@ mod protocol;
 #[cfg(windows)]
 mod sdk;
 pub use channel::*;
+pub use language::{Error, Language, Options};
 pub use protocol::*;
 #[cfg(test)]
 mod tests;
@@ -41,29 +43,37 @@ pub fn native_headers(model: &str) -> Vec<Zone> {
 mod unsupported {
     use super::*;
     pub struct Device;
-    const ERROR: &str = "硬件控制需要在 Windows 下运行";
+    fn unsupported() -> Error {
+        Error::new(
+            "硬件控制需要在 Windows 下运行",
+            "Hardware control requires Windows.",
+        )
+    }
     impl Device {
-        pub fn open() -> Result<Self, String> {
-            Err(ERROR.into())
+        pub fn open_with_sdk(_: bool) -> Result<Self, Error> {
+            Err(unsupported())
         }
-        pub fn read(&self) -> Result<Snapshot, String> {
-            Err(ERROR.into())
+        pub fn open() -> Result<Self, Error> {
+            Err(unsupported())
         }
-        pub fn power(&self, _: Option<bool>) -> Result<bool, String> {
-            Err(ERROR.into())
+        pub fn read(&self) -> Result<Snapshot, Error> {
+            Err(unsupported())
         }
-        pub fn cycle_power(&self) -> Result<Snapshot, String> {
-            Err(ERROR.into())
+        pub fn power(&self, _: Option<bool>) -> Result<bool, Error> {
+            Err(unsupported())
         }
-        pub fn apply(&self, _: Target, _: Setting) -> Result<Snapshot, String> {
-            Err(ERROR.into())
+        pub fn cycle_power(&self) -> Result<Snapshot, Error> {
+            Err(unsupported())
+        }
+        pub fn apply(&self, _: Target, _: Setting) -> Result<Snapshot, Error> {
+            Err(unsupported())
         }
     }
     pub fn msi_running() -> bool {
         false
     }
-    pub fn board_name() -> Result<String, String> {
-        Err(ERROR.into())
+    pub fn board_name() -> Result<String, Error> {
+        Err(unsupported())
     }
 }
 #[cfg(not(windows))]
@@ -71,16 +81,26 @@ pub use unsupported::*;
 
 #[cfg(any(windows, test))]
 trait Transport {
-    fn read(&mut self) -> Result<Snapshot, String>;
-    fn send(&mut self, frame: &Frame) -> Result<(), String>;
+    fn read(&mut self) -> Result<Snapshot, Error>;
+    fn send(&mut self, frame: &Frame) -> Result<(), Error>;
 }
 
 #[cfg(any(windows, test))]
-fn apply(io: &mut impl Transport, target: Target, setting: Setting) -> Result<Snapshot, String> {
+fn apply(io: &mut impl Transport, target: Target, setting: Setting) -> Result<Snapshot, Error> {
     let current = io.read()?;
     let next = current.preview(target, setting)?;
-    let before = current.frame.as_ref().ok_or("缺少原始报文")?.temporary();
-    let after = next.frame.as_ref().ok_or("缺少新报文")?;
+    let before = current
+        .frame
+        .as_ref()
+        .ok_or(Error::new(
+            "缺少原始报文",
+            "Missing the original lighting report.",
+        ))?
+        .temporary();
+    let after = next.frame.as_ref().ok_or(Error::new(
+        "缺少新报文",
+        "Missing the updated lighting report.",
+    ))?;
     if &before == after {
         return Ok(current);
     }
@@ -90,15 +110,21 @@ fn apply(io: &mut impl Transport, target: Target, setting: Setting) -> Result<Sn
     }
     io.send(after)?;
     std::thread::sleep(std::time::Duration::from_millis(80));
-    let actual = io
-        .read()
-        .map_err(|e| format!("已发送，但设备回读失败。{e}"))?;
+    let actual = io.read().map_err(|e| {
+        e.context(
+            "已发送，但设备回读失败。",
+            "Settings sent, but readback failed.",
+        )
+    })?;
     if !actual
         .frame
         .as_ref()
         .is_some_and(|f| f.matches_output(after))
     {
-        return Err("已发送，但设备回读与预期不符。请刷新并检查其他灯控软件。".into());
+        return Err(Error::new(
+            "已发送，但设备回读与预期不符。请刷新并检查其他灯控软件。",
+            "Settings sent, but the device returned different values. Refresh and check other lighting apps.",
+        ));
     }
     Ok(actual)
 }

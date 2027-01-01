@@ -1,5 +1,28 @@
 use super::*;
 
+#[test]
+fn both_languages_describe_the_same_values_and_errors() {
+    let snapshot = Snapshot::from_report("test", current());
+    let port = snapshot.channel(Zone::Jrainbow2).unwrap();
+    let en = port.describe_in(Language::English);
+    let zh = port.describe_in(Language::Chinese);
+    assert_eq!(zh, port.describe());
+    assert!(en.contains("Brightness") && zh.contains("亮度"));
+    assert_eq!(en, current().describe_in(port.zone, Language::English));
+    for effect in Effect::ALL {
+        let label = effect.label_in(Language::English);
+        assert!(label.is_ascii() && !label.is_empty());
+        assert_eq!(effect.label(), effect.label_in(Language::Chinese));
+        assert_ne!(label, effect.label());
+    }
+    let e = Report::decode(&[0x52; 8]).unwrap_err();
+    assert!(e.text(Language::English).contains("8 bytes"));
+    assert!(e.text(Language::Chinese).contains("8 字节"));
+    let e = apply(&mut mock([current()]), Target::Argb, BLUE).unwrap_err();
+    assert!(e.text(Language::English).contains("readback failed"));
+    assert!(e.text(Language::Chinese).contains("回读失败"));
+}
+
 const BLUE: Setting = Setting {
     effect: Effect::Breathing,
     color: [0x13, 0x7b, 0xe1],
@@ -129,20 +152,20 @@ fn mock(reads: impl Into<Vec<Report>>) -> Mock {
 }
 
 impl Transport for Mock {
-    fn read(&mut self) -> Result<Snapshot, String> {
+    fn read(&mut self) -> Result<Snapshot, Error> {
         self.reads
             .next()
             .map(|r| Snapshot::from_report("test", r))
-            .ok_or_else(|| "read failed".into())
+            .ok_or_else(|| Error::new("read failed", "read failed"))
     }
 
-    fn send(&mut self, frame: &Frame) -> Result<(), String> {
+    fn send(&mut self, frame: &Frame) -> Result<(), Error> {
         let Frame::Standard(report) = frame else {
             panic!()
         };
         self.sent.push(*report);
         if self.fail_on == Some(self.sent.len()) {
-            return Err("send failed".into());
+            return Err(Error::new("send failed", "send failed"));
         }
         Ok(())
     }
@@ -368,10 +391,12 @@ fn each_family_uses_its_own_send_sequence_and_verifies_the_result() {
         frames: Vec<Frame>,
     }
     impl Transport for Recorder {
-        fn read(&mut self) -> Result<Snapshot, String> {
-            self.reads.next().ok_or("unexpected read".into())
+        fn read(&mut self) -> Result<Snapshot, Error> {
+            self.reads
+                .next()
+                .ok_or(Error::new("unexpected read", "unexpected read"))
         }
-        fn send(&mut self, frame: &Frame) -> Result<(), String> {
+        fn send(&mut self, frame: &Frame) -> Result<(), Error> {
             self.frames.push(frame.clone());
             Ok(())
         }

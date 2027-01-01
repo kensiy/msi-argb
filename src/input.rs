@@ -70,7 +70,9 @@ fn held(key: u16) -> bool {
 impl Panel {
     pub fn mouse_move(&mut self, l: &Layout, x: f32, y: f32) -> bool {
         let hover = l.hit(x, y);
-        if hover == self.hover && self.pressed.is_none() && !self.keyboard {
+        // Windows can reissue WM_MOUSEMOVE without a pointer movement when
+        // the window changes. Keep Tab focus until the hover target changes.
+        if hover == self.hover && self.pressed.is_none() {
             return false;
         }
         self.keyboard = false;
@@ -93,9 +95,13 @@ impl Panel {
         }
         let before = self.focus;
         self.focus = c.filter(|&id| self.enabled(id));
-        self.pressed = self
-            .focus
-            .filter(|&c| !double || !matches!(c, Control::Power | Control::Cycle | Control::Apply));
+        self.pressed = self.focus.filter(|&c| {
+            !double
+                || !matches!(
+                    c,
+                    Control::Power | Control::Cycle | Control::Apply | Control::SwitchLanguage
+                )
+        });
         self.drag(l, x, y);
         if self.focus == Some(Control::Hex) {
             if double || before != self.focus {
